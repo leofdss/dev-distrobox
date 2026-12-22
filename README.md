@@ -3,7 +3,8 @@
 Dev Distrobox aims to give each project a development environment based on Distrobox.
 The Rust CLI will run from the terminal. VS Code is optional for end users.
 
-The CLI supports `box`, `box -- <command>`, `box stop`, `box rm`, `box rebuild`, `--help` and `--version`.
+The CLI supports `box`, `box -- <command>`, `box stop`, `box rm`, `box rebuild`,
+`box snapshot`, `box snapshot list`, `--help` and `--version`.
 
 ## Develop
 
@@ -27,8 +28,8 @@ timeout 600 ./scripts/check-project-container.sh </dev/null
 
 This Bash script builds offline, uses an isolated temporary HOME and fake Distrobox,
 and checks creation, reuse, conflicts, validation, failed or interrupted creation
-and retry, and argument, stream and exit status forwarding. It needs no container
-engine and does not replace real host integration checks.
+and retry, argument, stream and exit status forwarding, and snapshot isolation.
+It needs no container engine and does not replace real host integration checks.
 
 ## Build and install
 
@@ -69,13 +70,13 @@ binaries. The build script works without GitHub.
 | `box stop` | Stop the project container. |
 | `box rm` | Remove the project container. |
 | `box rebuild` | Validate and recreate the project container without entering it. |
+| `box snapshot` | Save the project container as a local image and print its snapshot key. |
+| `box snapshot list` | Print one local snapshot key per line for the current project. |
 
-Snapshot and VS Code commands are planned:
+Rollback and VS Code commands are planned:
 
 | Command | Behavior |
 | --- | --- |
-| `box snapshot` | Save a container image and print its snapshot key. |
-| `box snapshot list` | List snapshots. |
 | `box rollback <key>` | Recreate the container from a snapshot. |
 | `box code` | Prepare the container, set up VS Code Remote Development and open the project as a non-root user. Try Flatpak when the host has no `code` command. |
 
@@ -124,3 +125,15 @@ without entering it. It also creates a missing container. Ownership stays claime
 through removal and failed or interrupted recreation, allowing the same project to
 retry. All lifecycle commands refuse containers claimed by another project or
 existing containers without a claim. The project name lock covers every mutation.
+
+## Snapshots
+
+Run `box snapshot` after creating the project container, then use
+`box snapshot list` to find its key again. A key is the full local image ID
+as 64 lowercase hexadecimal characters. Images are stored by the Podman or Docker
+engine selected by Distrobox and are scoped to the project's canonical directory.
+Listing also works after removing the project container.
+
+A snapshot captures the container filesystem. Mounted directories, including
+the project and home directories, are stored separately. Snapshot images are
+untagged, so engine image pruning can remove them.

@@ -12,6 +12,9 @@ cat > "$work/bin/distrobox" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
 case "$1" in
+  create)
+    [[ "$2" == --dry-run && "$3" == --yes ]]
+    printf 'podman create \n--name probe\n' ;;
   list)
     printf 'ID | NAME | STATUS | IMAGE\n'
     for container in "$FAKE_STATE"/*.container; do
@@ -205,4 +208,38 @@ for command in stop rm rebuild; do
   [[ $(mutations) == "$before" ]] || fail 'foreign project mutation'
 done
 cmp "$work/entries-before" "$FAKE_STATE/entries" || fail 'lifecycle entered container'
+
+cat > "$work/bin/podman" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+key=$(printf '%064d' 1)
+case "$1 $2" in
+  'container commit')
+    [[ "$3" == --pause=true && "$4" == --change && "$6" == snapshots ]]
+    printf '%s\n' "${5#LABEL }" > "$FAKE_STATE/snapshot-label"
+    printf 'sha256:%s\n' "$key" ;;
+  'image list')
+    [[ "$3" == --all && "$4" == --no-trunc && "$5" == --filter ]]
+    if [[ -f "$FAKE_STATE/snapshot-label" && "$6" == "label=$(cat "$FAKE_STATE/snapshot-label")" ]]; then
+      printf '%s\n' "$key"
+    fi ;;
+  *) exit 9 ;;
+esac
+FAKE
+chmod +x "$work/bin/podman"
+project snapshots
+refuse_command snapshot
+"$binary" rebuild
+key=$("$binary" snapshot)
+[[ "$key" == "$(printf '%064d' 1)" ]] || fail 'snapshot key'
+listed=$("$binary" snapshot list)
+[[ "$listed" == "$key" ]] || fail 'snapshot list'
+project elsewhere/snapshots
+refuse_command snapshot
+listed=$("$binary" snapshot list)
+[[ -z "$listed" ]] || fail 'foreign snapshot listed'
+project snapshots
+"$binary" rm
+listed=$("$binary" snapshot list)
+[[ "$listed" == "$key" ]] || fail 'snapshot lost after container removal'
 printf 'Simulated project container checks passed.\n'

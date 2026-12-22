@@ -1,30 +1,24 @@
 mod distrobox;
 mod manifest;
 mod project;
+mod snapshot;
 
-use std::{env, io, process::ExitCode};
+use std::{env, ffi::OsString, io, path::PathBuf, process::ExitCode};
 
-#[derive(Clone, Copy, PartialEq, Eq)]
-enum Lifecycle {
+#[derive(Debug, PartialEq, Eq)]
+enum Operation<'a> {
+    Enter(Option<&'a [OsString]>),
     Stop,
     Remove,
     Rebuild,
+    Snapshot,
+    SnapshotList,
 }
 
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
-    let command = parse_command(&args).map(<[_]>::to_vec);
-    let lifecycle = match args.as_slice() {
-        [arg] => match arg.to_str() {
-            Some("stop") => Some(Lifecycle::Stop),
-            Some("rm") => Some(Lifecycle::Remove),
-            Some("rebuild") => Some(Lifecycle::Rebuild),
-            _ => None,
-        },
-        _ => None,
-    };
-    if args.is_empty() || command.is_some() || lifecycle.is_some() {
-        return match run(command.as_deref(), lifecycle) {
+    if let Some(operation) = parse_operation(&args) {
+        return match run(operation) {
             Ok(code) => code,
             Err(error) => {
                 eprintln!("devdistrobox: {error}");
@@ -35,7 +29,7 @@ fn main() -> ExitCode {
     if args.len() == 1 {
         if args[0] == "--help" || args[0] == "-h" {
             println!(
-                "Usage: devdistrobox [stop | rm | rebuild | -- <command> | --help | --version]\n\nEnter the current project's container, creating it from distrobox.ini when needed."
+                "Usage: devdistrobox [stop | rm | rebuild | snapshot [list] | -- <command> | --help | --version]\n\nEnter the current project's container, creating it from distrobox.ini when needed."
             );
             return ExitCode::SUCCESS;
         }
@@ -48,28 +42,41 @@ fn main() -> ExitCode {
     ExitCode::from(2)
 }
 
-fn run(
-    command: Option<&[std::ffi::OsString]>,
-    lifecycle: Option<Lifecycle>,
-) -> io::Result<ExitCode> {
+fn run(operation: Operation<'_>) -> io::Result<ExitCode> {
     let project = project::Project::from_directory(&env::current_dir()?)?;
+    if operation == Operation::SnapshotList {
+        for key in snapshot::list(&project)? {
+            println!("{key}");
+        }
+        return Ok(ExitCode::SUCCESS);
+    }
     let home = env::var_os("HOME")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| io::Error::other("HOME is required for project ownership records"))?;
-    let guard = project.lock(&std::path::PathBuf::from(home).join(".config/devdistrobox"))?;
+    let guard = project.lock(&PathBuf::from(home).join(".config/devdistrobox"))?;
     let state = distrobox::state(project.name())?;
     let exists = state.is_some();
-    if let Some(action) = lifecycle {
+    if operation == Operation::Snapshot {
+        if !exists {
+            return Err(io::Error::other(
+                "no project container to snapshot; run box first",
+            ));
+        }
+        guard.claim(true)?;
+        println!("{}", snapshot::save(&project)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    let Operation::Enter(command) = operation else {
         if exists {
             guard.claim(true)?;
         }
-        if action == Lifecycle::Stop {
+        if operation == Operation::Stop {
             if let Some(status) = state {
                 distrobox::stop(project.name(), &status)?;
             }
             return Ok(ExitCode::SUCCESS);
         }
-        let manifest = if action == Lifecycle::Rebuild {
+        let manifest = if operation == Operation::Rebuild {
             let manifest =
                 manifest::ProjectManifest::find(project.directory()).map_err(|error| {
                     io::Error::other(format!("invalid project configuration: {error:?}"))
@@ -90,7 +97,7 @@ fn run(
             guard.release()?;
         }
         return Ok(ExitCode::SUCCESS);
-    }
+    };
     if exists {
         guard.claim(true)?;
     } else {
@@ -112,9 +119,17 @@ fn run(
     ))
 }
 
-fn parse_command(args: &[std::ffi::OsString]) -> Option<&[std::ffi::OsString]> {
+fn parse_operation(args: &[OsString]) -> Option<Operation<'_>> {
     match args {
-        [separator, _, ..] if separator == "--" => Some(&args[1..]),
+        [] => Some(Operation::Enter(None)),
+        [separator, _, ..] if separator == "--" => Some(Operation::Enter(Some(&args[1..]))),
+        [arg] if arg == "stop" => Some(Operation::Stop),
+        [arg] if arg == "rm" => Some(Operation::Remove),
+        [arg] if arg == "rebuild" => Some(Operation::Rebuild),
+        [arg] if arg == "snapshot" => Some(Operation::Snapshot),
+        [arg, subcommand] if arg == "snapshot" && subcommand == "list" => {
+            Some(Operation::SnapshotList)
+        }
         _ => None,
     }
 }
@@ -124,16 +139,19 @@ mod tests {
     use super::*;
     #[test]
     fn bare_invocation_has_no_command() {
-        assert_eq!(parse_command(&[]), None);
+        assert_eq!(parse_operation(&[]), Some(Operation::Enter(None)));
     }
 
     #[test]
     fn parses_command_after_separator() {
         let args = ["--".into(), "printf".into(), "a b".into()];
-        assert_eq!(parse_command(&args), Some(&args[1..]));
+        assert_eq!(
+            parse_operation(&args),
+            Some(Operation::Enter(Some(&args[1..])))
+        );
     }
     #[test]
     fn rejects_empty_command_separator() {
-        assert_eq!(parse_command(&["--".into()]), None);
+        assert_eq!(parse_operation(&["--".into()]), None);
     }
 }
