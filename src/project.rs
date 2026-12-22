@@ -37,7 +37,7 @@ impl Project {
 
     /// `config_root` is explicitly supplied, normally ~/.config/devdistrobox.
     /// The OS releases the stable lock file when its handle closes.
-    pub fn lock(&self, config_root: &Path) -> io::Result<OwnershipGuard> {
+    pub fn lock(&self, config_root: &Path, engine: &'static str) -> io::Result<OwnershipGuard> {
         let owners = config_root.join("projects");
         fs::create_dir_all(&owners)?;
         let lock_path = owners.join(format!("{}.lock", self.name));
@@ -55,6 +55,7 @@ impl Project {
             _lock: lock,
             temporary: owners.join(format!("{}.pending", self.name)),
             directory: self.directory.clone(),
+            engine,
         };
         guard.check_owner()?;
         Ok(guard)
@@ -88,26 +89,37 @@ pub struct OwnershipGuard {
     _lock: fs::File,
     temporary: PathBuf,
     directory: PathBuf,
+    engine: &'static str,
+}
+
+#[derive(Debug, PartialEq, Eq)]
+enum Owner {
+    Unclaimed,
+    Legacy,
+    Claimed,
 }
 
 impl OwnershipGuard {
     pub fn release(&self) -> io::Result<()> {
-        if self.check_owner()? {
-            fs::remove_file(&self.owner)?;
-            fs::File::open(
-                self.owner
-                    .parent()
-                    .ok_or_else(|| invalid("missing owner parent"))?,
-            )?
-            .sync_all()?;
+        match self.check_owner()? {
+            Owner::Unclaimed => return Ok(()),
+            Owner::Legacy => return Err(legacy_claim_without_container()),
+            Owner::Claimed => {}
         }
+        fs::remove_file(&self.owner)?;
+        fs::File::open(
+            self.owner
+                .parent()
+                .ok_or_else(|| invalid("missing owner parent"))?,
+        )?
+        .sync_all()?;
         Ok(())
     }
 
-    fn check_owner(&self) -> io::Result<bool> {
+    fn check_owner(&self) -> io::Result<Owner> {
         match fs::read(&self.owner) {
-            Ok(bytes) => compare_owner(&bytes, &self.directory).map(|()| true),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+            Ok(bytes) => compare_owner(&bytes, &self.directory, self.engine),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(Owner::Unclaimed),
             Err(error) => Err(error),
         }
     }
@@ -115,14 +127,16 @@ impl OwnershipGuard {
     /// Call after checking container existence while holding this guard.
     /// An existing external container is never adopted without a prior claim.
     pub fn claim(&self, container_exists: bool) -> io::Result<()> {
-        if self.check_owner()? {
-            return Ok(());
-        }
-        if container_exists {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                "container exists without a project claim; refusing to adopt it",
-            ));
+        match self.check_owner()? {
+            Owner::Claimed => return Ok(()),
+            Owner::Legacy if !container_exists => return Err(legacy_claim_without_container()),
+            Owner::Unclaimed if container_exists => {
+                return Err(io::Error::new(
+                    io::ErrorKind::AlreadyExists,
+                    "container exists without a project claim; refusing to adopt it",
+                ));
+            }
+            Owner::Legacy | Owner::Unclaimed => {}
         }
         // Write then rename inside the locked namespace; interrupted writes
         // cannot leave a partially written ownership record.
@@ -133,6 +147,8 @@ impl OwnershipGuard {
             .truncate(true)
             .open(temporary)?;
         file.write_all(self.directory.as_os_str().as_bytes())?;
+        file.write_all(b"\0")?;
+        file.write_all(self.engine.as_bytes())?;
         file.sync_all()?;
         fs::rename(temporary, &self.owner)?;
         fs::File::open(
@@ -145,14 +161,28 @@ impl OwnershipGuard {
     }
 }
 
-fn compare_owner(bytes: &[u8], directory: &Path) -> io::Result<()> {
-    if bytes == directory.as_os_str().as_bytes() {
-        Ok(())
-    } else {
-        Err(io::Error::new(
+fn legacy_claim_without_container() -> io::Error {
+    io::Error::other(
+        "legacy project claim has no engine and the container is missing here; select the original Distrobox engine",
+    )
+}
+
+fn compare_owner(bytes: &[u8], directory: &Path, engine: &str) -> io::Result<Owner> {
+    // Paths can contain arbitrary bytes except NUL. Older claims contain only the path.
+    let mut fields = bytes.splitn(2, |&byte| byte == 0);
+    if fields.next() != Some(directory.as_os_str().as_bytes()) {
+        return Err(io::Error::new(
             io::ErrorKind::AlreadyExists,
             "container name is claimed by a different project directory",
-        ))
+        ));
+    }
+    match fields.next() {
+        None => Ok(Owner::Legacy),
+        Some(saved) if saved == engine.as_bytes() => Ok(Owner::Claimed),
+        Some(saved) => Err(io::Error::other(format!(
+            "project container is claimed on Distrobox engine {}; current engine is {engine}",
+            String::from_utf8_lossy(saved)
+        ))),
     }
 }
 
@@ -172,7 +202,7 @@ mod tests {
     #[test]
     fn different_canonical_paths_conflict() {
         assert_eq!(
-            compare_owner(b"/one/project", Path::new("/two/project"))
+            compare_owner(b"/one/project", Path::new("/two/project"), "podman")
                 .unwrap_err()
                 .kind(),
             io::ErrorKind::AlreadyExists
@@ -180,9 +210,11 @@ mod tests {
     }
     #[test]
     fn ownership_preserves_non_utf8_parent_bytes() {
-        let bytes = b"/parent-\xff/project";
-        let path = Path::new(OsStr::from_bytes(bytes));
-        assert!(compare_owner(bytes, path).is_ok());
-        assert!(compare_owner(b"/parent-\xfe/project", path).is_err());
+        let path = Path::new(OsStr::from_bytes(b"/parent-\xff/project"));
+        assert_eq!(
+            compare_owner(b"/parent-\xff/project\0podman", path, "podman").unwrap(),
+            Owner::Claimed
+        );
+        assert!(compare_owner(b"/parent-\xfe/project", path, "podman").is_err());
     }
 }

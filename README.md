@@ -50,7 +50,9 @@ curl -fsSL https://raw.githubusercontent.com/leofdss/dev-distrobox/main/scripts/
 ```
 
 The installer puts `devdistrobox` and the `box` symlink in `~/.local/bin`.
-Add this directory to `PATH` if needed.
+Add this directory to `PATH` if needed. An update can reuse the installer's
+`box` symlink. If another file or symlink already uses that name, the installer
+preserves it and stops.
 
 ## Release
 
@@ -109,6 +111,8 @@ the UTF-8 replacement character when passed through Podman, including with
 direct `podman exec` and `distrobox enter`. The CLI passes arguments unchanged
 to Distrobox, but this host setup cannot preserve arbitrary argument bytes.
 Binary standard input is preserved.
+When `box -- <command>` creates the container, creation messages go to stderr
+so stdout can be used by the command.
 
 ## Container lifecycle
 
@@ -119,11 +123,17 @@ new configuration. Use `box rm` to remove the container when you no longer need 
 `box stop` succeeds when the container is missing or already stopped.
 `box rm` removes the container and releases the project claim only after confirming
 its disappearance. A missing container succeeds and releases a stale project claim.
+Project claims record the Distrobox engine. If you switch from Podman to Docker,
+for example, select Podman again before operating on a project claimed there.
+Claims written by v0.1.0 acquire their engine when the existing container is found.
+If a legacy container is missing, verify its absence in the original engine before
+removing its stale `~/.config/devdistrobox/projects/<name>.owner` file.
 Removal and rebuild delete data in the container writable layer. The mounted home
 directory is kept. Failed removal keeps
 the claim so the same project can retry.
 
-`box rebuild` validates the manifest before removal, then recreates the container
+`box rebuild` checks that the manifest's dry run produces one container with a
+single image before removal, then recreates the container
 without entering it. It also creates a missing container. Ownership stays claimed
 through removal and failed or interrupted recreation, allowing the same project to
 retry. All lifecycle commands refuse containers claimed by another project or

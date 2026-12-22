@@ -10,7 +10,16 @@ install_devdistrobox() (
     fi
 
     bin_dir="$HOME/.local/bin"
+    alias_path="$bin_dir/box"
     mkdir -p -- "$bin_dir"
+    own_alias() {
+        [[ -L "$alias_path" && "$(readlink -- "$alias_path")" == devdistrobox ]]
+    }
+    if [[ -e "$alias_path" || -L "$alias_path" ]] && ! own_alias; then
+        printf 'Cannot install because %s already exists.\n' "$alias_path" >&2
+        exit 1
+    fi
+
     download="$(mktemp "$bin_dir/.devdistrobox.XXXXXXXX")"
     trap 'rm -f -- "$download"' EXIT
 
@@ -30,8 +39,21 @@ install_devdistrobox() (
 
     chmod 755 "$download"
     "$download" --version
-    mv -fT -- "$download" "$bin_dir/devdistrobox"
-    ln -sfnT -- devdistrobox "$bin_dir/box"
+    alias_created=false
+    if ! own_alias; then
+        if ln -sT -- devdistrobox "$alias_path"; then
+            alias_created=true
+        elif ! own_alias; then
+            exit 1
+        fi
+    fi
+    if ! mv -fT -- "$download" "$bin_dir/devdistrobox"; then
+        if "$alias_created" && own_alias &&
+            [[ ! -f "$bin_dir/devdistrobox" || ! -x "$bin_dir/devdistrobox" ]]; then
+            rm -- "$alias_path"
+        fi
+        exit 1
+    fi
 )
 
 install_devdistrobox "$@"

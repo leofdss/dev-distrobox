@@ -6,7 +6,7 @@ timeout 600 cargo build --manifest-path "$repo/Cargo.toml" --offline --locked --
 binary="$repo/target/debug/devdistrobox"
 work=$(mktemp -d)
 trap 'rm -rf -- "$work"' EXIT
-export HOME="$work/home" FAKE_STATE="$work/state"
+export HOME="$work/home" FAKE_STATE="$work/state" DBX_CONTAINER_MANAGER=podman
 mkdir -p "$HOME" "$FAKE_STATE" "$work/bin"
 cat > "$work/bin/distrobox" <<'FAKE'
 #!/usr/bin/env bash
@@ -14,9 +14,10 @@ set -euo pipefail
 case "$1" in
   create)
     [[ "$2" == --dry-run && "$3" == --yes ]]
-    printf 'podman create \n--name probe\n' ;;
+    printf '%s create \n--name probe\n' "${DBX_CONTAINER_MANAGER:-podman}" ;;
   list)
     printf 'ID | NAME | STATUS | IMAGE\n'
+    [[ ${DBX_CONTAINER_MANAGER:-podman} == podman ]] || exit 0
     for container in "$FAKE_STATE"/*.container; do
       [[ -e "$container" ]] || continue
       name=${container##*/}
@@ -39,6 +40,12 @@ case "$1" in
       if [[ -n ${rollback_image:-} ]]; then
         if [[ -e "$FAKE_STATE/wrong-plan-image" ]]; then rollback_image=alpine; fi
         printf ' - Creating %s...\npodman create \n--name "%s"\n%s\n' "$name" "$name" "$rollback_image"
+      else
+        image=alpine
+        if [[ "$name" == duplicate-image && $(grep -c '^image=' "$2") == 2 ]]; then
+          image='alpine¤ubuntu'
+        fi
+        printf ' - Creating %s...\npodman create \n--name "%s"\n--entrypoint /usr/bin/entrypoint\n%s\n' "$name" "$name" "$image"
       fi
     else
       printf 'create\n' >> "$FAKE_STATE/creates"
@@ -47,6 +54,7 @@ case "$1" in
         kill -TERM "$PPID"
         exit 1
       fi
+      if [[ "$name" == forwarding ]]; then printf 'Creating project container\n'; fi
       printf 'Created\n' > "$FAKE_STATE/$name.container"
       if [[ -n ${rollback_image:-} ]]; then
         printf '%s\n' "$rollback_image" > "$FAKE_STATE/$name.image"
@@ -97,7 +105,7 @@ project one/project
 [[ -f "$FAKE_STATE/project.container" ]] || fail creation
 printf 'project\n' > "$work/expected"
 cmp "$work/expected" "$FAKE_STATE/entries"
-cmp -s "$(owner project)" <(printf %s "$PWD") || fail ownership
+cmp -s "$(owner project)" <(printf '%s\0podman' "$PWD") || fail ownership
 rm distrobox.ini
 "$binary"
 [[ $(wc -l < "$FAKE_STATE/creates") == 1 ]] || fail reuse
@@ -141,7 +149,7 @@ set -e
 [[ "$status" == 37 ]] || fail 'exit status'
 { printf '%s\0' 'two words' '' $'\xff'; cat "$work/input"; } > "$work/expected"
 cmp "$work/expected" "$work/out"
-printf 'distinct stderr\n' > "$work/expected"
+printf 'Creating project container\ndistinct stderr\n' > "$work/expected"
 cmp "$work/expected" "$work/err"
 # Lifecycle operations must never enter a container.
 cp "$FAKE_STATE/entries" "$work/entries-before"
@@ -226,6 +234,53 @@ for command in stop rm rebuild; do
   [[ $(mutations) == "$before" ]] || fail 'foreign project mutation'
 done
 cmp "$work/entries-before" "$FAKE_STATE/entries" || fail 'lifecycle entered container'
+
+project engine-switch
+"$binary" rebuild
+cp "$(owner engine-switch)" "$work/engine-owner"
+DBX_CONTAINER_MANAGER=docker refuse_command rm
+cmp "$(owner engine-switch)" "$work/engine-owner" || fail 'foreign engine changed the claim'
+[[ -f "$FAKE_STATE/engine-switch.container" ]] || fail 'foreign engine removed the container'
+"$binary" rm
+[[ ! -e "$(owner engine-switch)" ]] || fail 'original engine could not release its claim'
+
+project legacy-claim
+printf %s "$PWD" > "$(owner legacy-claim)"
+touch "$FAKE_STATE/legacy-claim.container"
+DBX_CONTAINER_MANAGER=docker refuse_command rm
+cmp "$(owner legacy-claim)" <(printf %s "$PWD") || fail 'foreign engine changed a legacy claim'
+"$binary" stop
+cmp "$(owner legacy-claim)" <(printf '%s\0podman' "$PWD") || fail 'legacy claim was not migrated'
+"$binary" rm
+[[ ! -e "$(owner legacy-claim)" ]] || fail 'migrated claim could not be released'
+
+project duplicate-image
+"$binary" rebuild
+printf 'image=ubuntu\n' >> distrobox.ini
+before=$(mutations)
+refuse_command rebuild
+[[ $(mutations) == "$before" ]] || fail 'rebuild with duplicate image mutated'
+[[ -f "$FAKE_STATE/duplicate-image.container" ]] || fail 'rebuild with duplicate image removed the container'
+
+installer_home="$work/installer-home"
+mkdir -p "$installer_home/.local/bin"
+printf 'existing command\n' > "$installer_home/.local/bin/box"
+if HOME="$installer_home" "$repo/scripts/install.sh" "$binary" > "$work/out" 2> "$work/err"; then
+  fail 'installer replaced an existing command'
+fi
+[[ ! -L "$installer_home/.local/bin/box" && $(cat "$installer_home/.local/bin/box") == 'existing command' ]] || fail 'installer changed the existing command'
+[[ ! -e "$installer_home/.local/bin/devdistrobox" ]] || fail 'conflicting install changed the binary'
+rm "$installer_home/.local/bin/box"
+ln -s missing-command "$installer_home/.local/bin/box"
+if HOME="$installer_home" "$repo/scripts/install.sh" "$binary" > "$work/out" 2> "$work/err"; then
+  fail 'installer replaced an existing dangling symlink'
+fi
+[[ $(readlink "$installer_home/.local/bin/box") == missing-command ]] || fail 'installer changed the dangling symlink'
+rm "$installer_home/.local/bin/box"
+HOME="$installer_home" "$repo/scripts/install.sh" "$binary"
+HOME="$installer_home" "$repo/scripts/install.sh" "$binary"
+cmp "$binary" "$installer_home/.local/bin/devdistrobox"
+[[ $(readlink "$installer_home/.local/bin/box") == devdistrobox ]] || fail 'installer alias target'
 
 cat > "$work/bin/podman" <<'FAKE'
 #!/usr/bin/env bash

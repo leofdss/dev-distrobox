@@ -86,7 +86,8 @@ fn run(operation: Operation<'_>) -> io::Result<ExitCode> {
     } else {
         None
     };
-    let guard = project.lock(&config)?;
+    let engine = distrobox::selected_engine()?;
+    let guard = project.lock(&config, engine)?;
     let state = distrobox::state(project.name())?;
     let exists = state.is_some();
     if let Operation::Rollback(key) = operation {
