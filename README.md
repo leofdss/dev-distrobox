@@ -1,7 +1,10 @@
 # Dev Distrobox
 
-Dev Distrobox gives each project a development environment based on Distrobox.
-Use `box` from the terminal, or `box code` to work in VS Code.
+Dev Distrobox is a convenience layer over Distrobox and its container engine
+(Podman or Docker). `box` uses the standard `distrobox.ini` manifest and creates
+ordinary Distrobox containers. You can create and enter the project's environment
+with Distrobox directly, without installing Dev Distrobox. See how to
+[use Distrobox directly](#use-distrobox-directly) for this repository.
 
 ## Install
 
@@ -180,16 +183,40 @@ flowchart TD
 
 ## Develop
 
-Use a Linux host with rootless Podman, Distrobox and an installed version of
-`box` (see [Install](#install)). This setup was tested
-with Distrobox 1.8.2.5. The image includes VS Code, Distrobox, Podman, the
-pinned Rust toolchain and the release cross-compilers. Run these commands from
-a checkout named `dev-distrobox` to match the section in
-[distrobox.ini](distrobox.ini).
+Use a Linux host with rootless Podman and Distrobox. This setup was tested with
+Distrobox 1.8.2.5. The image includes VS Code, Distrobox, Podman, the pinned Rust
+toolchain and the release cross-compilers. Run these commands from a checkout
+named `dev-distrobox` to match the section in [distrobox.ini](distrobox.ini).
+
+Build the image before creating the container. Podman reads the
+[Containerfile](Containerfile) and tags the resulting image with the local name
+used by `image=` in `distrobox.ini`. Both workflows below use that same image.
 
 ```bash
 export DBX_CONTAINER_MANAGER=podman
 timeout 600 podman build --tag localhost/dev-distrobox-dev:local . </dev/null
+```
+
+### Use Distrobox directly
+
+In the same shell, create the container and enter it.
+
+```bash
+distrobox assemble create --file distrobox.ini --name dev-distrobox
+distrobox enter dev-distrobox
+```
+
+On later visits, run `distrobox enter dev-distrobox` from the checkout with
+Podman selected. The manifest, image and container work with Distrobox alone.
+
+### Use `box`
+
+With [`box` installed](#install), run it in the same shell. It creates the
+container on first use and enters it. `box` records project ownership for its
+lifecycle commands, so a container created directly with Distrobox continues to
+be managed with Distrobox.
+
+```bash
 box
 ```
 
@@ -239,9 +266,11 @@ Install Rust Analyzer in this editor with the following command.
 box -- env -u VSCODE_IPC_HOOK_CLI code --install-extension rust-lang.rust-analyzer
 ```
 
-After changing the image or manifest, rerun the image build and apply the
-changes with `box rebuild`. The checkout and editor profile persist across
-rebuilds.
+After changing the `Containerfile` or a file it copies, rerun the image build.
+To apply a new image or a manifest change, recreate the container with
+`box rebuild` or, for the direct workflow,
+`distrobox assemble create --file distrobox.ini --name dev-distrobox --replace`.
+The checkout and editor profile persist across rebuilds.
 
 From the container shell, use the nested Podman and Distrobox to test the CLI
 against a second project's manifest.
