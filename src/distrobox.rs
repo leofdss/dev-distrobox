@@ -1,5 +1,5 @@
 use std::{
-    io,
+    io::{self, Write},
     path::Path,
     process::{Command, ExitStatus, Stdio},
 };
@@ -54,6 +54,56 @@ pub fn assemble(manifest: &Path, name: &str) -> io::Result<()> {
     if !exists(name)? {
         return Err(io::Error::other(
             "distrobox assemble succeeded without creating the project container",
+        ));
+    }
+    Ok(())
+}
+
+pub fn assemble_snapshot(
+    manifest: &str,
+    name: &str,
+    engine: &str,
+    image: &str,
+    dry_run: bool,
+) -> io::Result<()> {
+    let mut command = Command::new("distrobox");
+    command
+        .env("DBX_CONTAINER_MANAGER", engine)
+        .env("DBX_CONTAINER_ALWAYS_PULL", "0")
+        .args(["assemble", "create", "--file", "/dev/stdin", "--name", name])
+        .stdin(Stdio::piped());
+    if dry_run {
+        command.arg("--dry-run").stdout(Stdio::piped());
+    }
+    let mut child = command.spawn()?;
+    // Assemble copies /dev/stdin before parsing it. Close the pipe before waiting.
+    let written = child
+        .stdin
+        .take()
+        .expect("child stdin was configured as a pipe")
+        .write_all(manifest.as_bytes());
+    let output = child.wait_with_output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(
+            "distrobox assemble failed for the snapshot manifest",
+        ));
+    }
+    written?;
+    if dry_run {
+        let plan = std::str::from_utf8(&output.stdout)
+            .map_err(|_| io::Error::other("distrobox returned an invalid snapshot create plan"))?;
+        if !plan
+            .lines()
+            .any(|line| line.split_whitespace().eq([engine, "create"]))
+            || !plan.lines().any(|line| line.trim() == image)
+        {
+            return Err(io::Error::other(
+                "distrobox did not plan to create a container from the local snapshot image",
+            ));
+        }
+    } else if !exists(name)? {
+        return Err(io::Error::other(
+            "distrobox assemble did not recreate the project container",
         ));
     }
     Ok(())
