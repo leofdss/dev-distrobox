@@ -1,10 +1,11 @@
 use crate::{distrobox, project::Project};
 use std::{
+    env,
     fmt::Write as _,
     fs::{self, OpenOptions},
     io::{self, Write as _},
     os::unix::fs::OpenOptionsExt,
-    path::Path,
+    path::{Path, PathBuf},
     process::{Command, Stdio},
 };
 
@@ -33,7 +34,7 @@ impl Editor {
         }
     }
 
-    pub fn open(&self, project: &Project, config: &Path) -> io::Result<()> {
+    pub fn open(&self, project: &Project) -> io::Result<()> {
         let workspace = project.directory().to_str().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -42,23 +43,19 @@ impl Editor {
         })?;
         let engine = distrobox::detect_engine()?;
         let user = distrobox::workspace_user(project.name(), project.directory())?;
-        let edition = match self {
-            Self::Native => "native",
-            Self::Flatpak => "flatpak",
-        };
-        let data = config.join("vscode").join(format!("{edition}-{engine}"));
-        fs::create_dir_all(&data)?;
+        let user_dir = self.user_dir()?;
+        fs::create_dir_all(&user_dir)?;
         let lock = OpenOptions::new()
             .read(true)
             .write(true)
             .create(true)
             .truncate(false)
-            .open(data.join(".lock"))?;
+            .open(user_dir.join(".devdistrobox.lock"))?;
         lock.try_lock()
-            .map_err(|error| io::Error::other(format!("VS Code profile is locked: {error}")))?;
+            .map_err(|error| io::Error::other(format!("VS Code setup is locked: {error}")))?;
 
         let engine_path = if *self == Self::Flatpak {
-            let wrapper = data.join("container-engine");
+            let wrapper = user_dir.join(format!("devdistrobox-{engine}"));
             seed_config(
                 &wrapper,
                 &format!("#!/bin/sh\nexec flatpak-spawn --host {engine} \"$@\"\n"),
@@ -74,7 +71,7 @@ impl Editor {
             engine.to_owned()
         };
         seed_config(
-            &data.join("User/settings.json"),
+            &user_dir.join("settings.json"),
             &format!(
                 "{{\"dev.containers.dockerPath\": {}}}\n",
                 json_string(&engine_path)
@@ -82,8 +79,8 @@ impl Editor {
             0o600,
         )?;
         seed_config(
-            &data
-                .join("User/globalStorage")
+            &user_dir
+                .join("globalStorage")
                 .join(DEV_CONTAINERS)
                 .join("nameConfigs")
                 .join(format!("{}.json", project.name())),
@@ -92,10 +89,7 @@ impl Editor {
         )?;
 
         let extensions = distrobox::capture(
-            self.command()
-                .arg("--user-data-dir")
-                .arg(&data)
-                .arg("--list-extensions"),
+            self.command().arg("--list-extensions"),
             "listing VS Code extensions",
         )?;
         if !extensions
@@ -103,20 +97,36 @@ impl Editor {
             .any(|name| name.eq_ignore_ascii_case(DEV_CONTAINERS))
         {
             run_editor(
-                self.command()
-                    .arg("--user-data-dir")
-                    .arg(&data)
-                    .args(["--install-extension", DEV_CONTAINERS]),
+                self.command().args(["--install-extension", DEV_CONTAINERS]),
                 "installing the VS Code Dev Containers extension",
             )?;
         }
         run_editor(
             self.command()
-                .arg("--user-data-dir")
-                .arg(&data)
                 .args(["--folder-uri", &folder_uri(project.name(), workspace)]),
             "opening the project in VS Code",
         )
+    }
+
+    fn user_dir(&self) -> io::Result<PathBuf> {
+        if *self == Self::Native {
+            if let Some(portable) = env_path("VSCODE_PORTABLE") {
+                return Ok(portable.join("user-data/User"));
+            }
+            if let Some(config) = env_path("VSCODE_APPDATA").or_else(|| env_path("XDG_CONFIG_HOME"))
+            {
+                return Ok(config.join("Code/User"));
+            }
+        }
+        let home = env_path("HOME")
+            .ok_or_else(|| io::Error::other("HOME is required for VS Code settings"))?;
+        Ok(match self {
+            Self::Native => home.join(".config/Code/User"),
+            Self::Flatpak => home
+                .join(".var/app")
+                .join(FLATPAK_ID)
+                .join("config/Code/User"),
+        })
     }
 
     fn command(&self) -> Command {
@@ -133,6 +143,12 @@ impl Editor {
             .stdin(Stdio::null());
         command
     }
+}
+
+fn env_path(name: &str) -> Option<PathBuf> {
+    env::var_os(name)
+        .filter(|value| !value.is_empty())
+        .map(PathBuf::from)
 }
 
 fn editor_missing() -> io::Error {
@@ -158,8 +174,8 @@ fn seed_config(path: &Path, contents: &str, mode: u32) -> io::Result<()> {
         .parent()
         .expect("VS Code config has a parent directory");
     fs::create_dir_all(directory)?;
-    // The profile lock serializes writers, including retries after interruption.
-    let pending = path.with_extension("pending");
+    // The setup lock serializes retries. A hard link also protects files VS Code creates concurrently.
+    let pending = directory.join(".devdistrobox.pending");
     let mut file = OpenOptions::new()
         .write(true)
         .create(true)
@@ -167,7 +183,12 @@ fn seed_config(path: &Path, contents: &str, mode: u32) -> io::Result<()> {
         .mode(mode)
         .open(&pending)?;
     file.write_all(contents.as_bytes())?;
-    fs::rename(pending, path)
+    let linked = fs::hard_link(&pending, path);
+    fs::remove_file(pending)?;
+    match linked {
+        Err(error) if error.kind() == io::ErrorKind::AlreadyExists => Ok(()),
+        result => result,
+    }
 }
 
 fn folder_uri(container: &str, workspace: &str) -> String {
