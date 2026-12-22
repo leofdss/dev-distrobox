@@ -32,10 +32,10 @@ Follow [AGENTS.md](AGENTS.md) for tests and validation.
 
 ## 3. Manage the container lifecycle — `feat/container-lifecycle`
 
-- [ ] Implement `box stop`, `box rm` and `box rebuild` for the current project.
-- [ ] Define the results for missing and already stopped containers. Keep the
+- [x] Implement `box stop`, `box rm` and `box rebuild` for the current project.
+- [x] Define the results for missing and already stopped containers. Keep the
   project mapping consistent when removal or recreation fails.
-- [ ] Test that lifecycle commands refuse to change a container that belongs
+- [x] Test that lifecycle commands refuse to change a container that belongs
   to another project. Verify stop, remove and rebuild on the host.
 
 ## 4. Save and restore snapshots — `feat/snapshots`

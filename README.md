@@ -3,7 +3,7 @@
 Dev Distrobox aims to give each project a development environment based on Distrobox.
 The Rust CLI will run from the terminal. VS Code is optional for end users.
 
-The CLI supports `box`, `box -- <command>`, `--help` and `--version`.
+The CLI supports `box`, `box -- <command>`, `box stop`, `box rm`, `box rebuild`, `--help` and `--version`.
 
 ## Develop
 
@@ -66,14 +66,14 @@ binaries. The build script works without GitHub.
 | --- | --- |
 | `box` | Enter the project's container. Create it from `distrobox.ini` when needed. |
 | `box -- <command>` | Run a command inside the project's container. |
+| `box stop` | Stop the project container. |
+| `box rm` | Remove the project container. |
+| `box rebuild` | Validate and recreate the project container without entering it. |
 
-Lifecycle, snapshot and VS Code commands are planned:
+Snapshot and VS Code commands are planned:
 
 | Command | Behavior |
 | --- | --- |
-| `box rebuild` | Recreate the container. |
-| `box stop` | Stop the container. |
-| `box rm` | Stop and remove the container. |
 | `box snapshot` | Save a container image and print its snapshot key. |
 | `box snapshot list` | List snapshots. |
 | `box rollback <key>` | Recreate the container from a snapshot. |
@@ -109,3 +109,18 @@ the UTF-8 replacement character when passed through Podman, including with
 direct `podman exec` and `distrobox enter`. The CLI passes arguments unchanged
 to Distrobox, but this host setup cannot preserve arbitrary argument bytes.
 Binary standard input is preserved.
+
+## Container lifecycle
+
+`box stop` succeeds when the container is missing or already stopped.
+`box rm` removes the container and releases the project claim only after confirming
+its disappearance. A missing container succeeds and releases a stale project claim.
+Removal and rebuild delete data in the container writable layer. The mounted home
+directory is kept. Failed removal keeps
+the claim so the same project can retry.
+
+`box rebuild` validates the manifest before removal, then recreates the container
+without entering it. It also creates a missing container. Ownership stays claimed
+through removal and failed or interrupted recreation, allowing the same project to
+retry. All lifecycle commands refuse containers claimed by another project or
+existing containers without a claim. The project name lock covers every mutation.

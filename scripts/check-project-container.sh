@@ -17,7 +17,8 @@ case "$1" in
     for container in "$FAKE_STATE"/*.container; do
       [[ -e "$container" ]] || continue
       name=${container##*/}
-      printf 'fake | %s | Up | alpine\n' "${name%.container}"
+      status=$(cat "$container")
+      printf 'fake | %s | %s | alpine\n' "${name%.container}" "${status:-Up}"
     done ;;
   assemble)
     name=${!#}
@@ -30,12 +31,24 @@ case "$1" in
         kill -TERM "$PPID"
         exit 1
       fi
-      touch "$FAKE_STATE/$name.container"
+      printf 'Created\n' > "$FAKE_STATE/$name.container"
     fi ;;
+  stop)
+    [[ $# == 3 && "$2" == --yes ]]
+    printf '%s\n' "$3" >> "$FAKE_STATE/stops"
+    [[ ! -e "$FAKE_STATE/stop-fail" ]] || exit 9
+    [[ -e "$FAKE_STATE/stop-noop" ]] || printf 'Exited\n' > "$FAKE_STATE/$3.container" ;;
+  rm)
+    [[ $# == 3 && "$2" == --force ]]
+    printf '%s\n' "$3" >> "$FAKE_STATE/removes"
+    [[ ! -e "$FAKE_STATE/rm-fail" ]] || exit 9
+    [[ -e "$FAKE_STATE/rm-noop" ]] || rm -f "$FAKE_STATE/$3.container" ;;
   enter)
     [[ $# -ge 3 && "$2" == --name ]]
     [[ -f "$FAKE_STATE/$3.container" ]]
     if [[ "$3" == project ]]; then [[ $# == 3 ]]; fi
+    if (( $# > 3 )); then [[ "$4" == -- ]]; fi
+    printf 'Up\n' > "$FAKE_STATE/$3.container"
     printf '%s\n' "$3" >> "$FAKE_STATE/entries"
     shift 3
     if (( $# )); then
@@ -109,4 +122,87 @@ set -e
 cmp "$work/expected" "$work/out"
 printf 'distinct stderr\n' > "$work/expected"
 cmp "$work/expected" "$work/err"
+# Lifecycle operations must never enter a container.
+cp "$FAKE_STATE/entries" "$work/entries-before"
+refuse_command() {
+  if "$binary" "$@" > "$work/out" 2> "$work/err"; then fail "expected refusal: $*"; fi
+}
+mutations() {
+  for marker in creates stops removes; do
+    if [[ -e "$FAKE_STATE/$marker" ]]; then wc -l < "$FAKE_STATE/$marker"; else printf '0\n'; fi
+  done
+}
+project lifecycle
+"$binary" stop
+"$binary" rm
+[[ ! -e "$(owner lifecycle)" ]] || fail 'missing rm claimed'
+"$binary" rebuild
+[[ -f "$FAKE_STATE/lifecycle.container" ]] || fail 'missing rebuild creation'
+[[ -f "$(owner lifecycle)" ]] || fail 'rebuild ownership'
+printf 'Up 3 seconds\n' > "$FAKE_STATE/lifecycle.container"
+"$binary" stop
+[[ $(cat "$FAKE_STATE/lifecycle.container") == Exited ]] || fail 'stop state'
+for state in 'Exited (0) 2 seconds ago' Created; do
+  printf '%s\n' "$state" > "$FAKE_STATE/lifecycle.container"
+  before=$(mutations)
+  "$binary" stop
+  [[ $(mutations) == "$before" ]] || fail 'stopped stop mutated'
+done
+printf 'Up 3 seconds\n' > "$FAKE_STATE/lifecycle.container"
+touch "$FAKE_STATE/stop-fail"
+refuse_command stop
+rm "$FAKE_STATE/stop-fail"
+[[ -f "$(owner lifecycle)" ]] || fail 'stop failure released claim'
+touch "$FAKE_STATE/stop-noop"
+refuse_command stop
+rm "$FAKE_STATE/stop-noop"
+[[ -f "$(owner lifecycle)" ]] || fail 'stop postcondition released claim'
+touch "$FAKE_STATE/rm-fail"
+refuse_command rm
+rm "$FAKE_STATE/rm-fail"
+[[ -f "$(owner lifecycle)" ]] || fail 'rm failure released claim'
+touch "$FAKE_STATE/rm-noop"
+refuse_command rm
+rm "$FAKE_STATE/rm-noop"
+[[ -f "$(owner lifecycle)" ]] || fail 'rm postcondition released claim'
+# Manifest validation must precede destruction.
+cp distrobox.ini "$work/valid.ini"
+printf '[wrong]\nimage=alpine\n' > distrobox.ini
+before=$(mutations)
+refuse_command rebuild
+[[ $(mutations) == "$before" ]] || fail 'invalid rebuild mutated'
+cp "$work/valid.ini" distrobox.ini
+touch "$FAKE_STATE/invalid"
+refuse_command rebuild
+rm "$FAKE_STATE/invalid"
+[[ $(mutations) == "$before" ]] || fail 'invalid dry-run rebuild mutated'
+touch "$FAKE_STATE/fail"
+refuse_command rebuild
+rm "$FAKE_STATE/fail"
+[[ -f "$(owner lifecycle)" ]] || fail 'rebuild failure released claim'
+"$binary" rebuild
+[[ -f "$FAKE_STATE/lifecycle.container" ]] || fail 'rebuild retry'
+[[ $(cat "$FAKE_STATE/lifecycle.container") == Created ]] || fail 'replacement running'
+"$binary" rm
+[[ ! -e "$FAKE_STATE/lifecycle.container" && ! -e "$(owner lifecycle)" ]] || fail 'rm cleanup'
+"$binary" rebuild
+rm "$FAKE_STATE/lifecycle.container"
+"$binary" rm
+[[ ! -e "$(owner lifecycle)" ]] || fail 'stale claim retained'
+project strangers/shared
+touch "$FAKE_STATE/shared.container"
+for command in stop rm rebuild; do
+  before=$(mutations)
+  refuse_command "$command"
+  [[ $(mutations) == "$before" ]] || fail 'unclaimed mutation'
+done
+rm "$FAKE_STATE/shared.container"
+"$binary" rebuild
+project other/shared
+for command in stop rm rebuild; do
+  before=$(mutations)
+  refuse_command "$command"
+  [[ $(mutations) == "$before" ]] || fail 'foreign project mutation'
+done
+cmp "$work/entries-before" "$FAKE_STATE/entries" || fail 'lifecycle entered container'
 printf 'Simulated project container checks passed.\n'
