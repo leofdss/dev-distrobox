@@ -352,8 +352,8 @@ if [[ "$1" == --version ]]; then
   [[ ! -e "$FAKE_STATE/code-version-failed" ]]
   exit
 fi
-[[ "$1" == --user-data-dir && -d "$2/User" ]]
-shift 2
+# These commands use the ordinary profile, just like `code .`.
+[[ " $* " != *' --user-data-dir '* && " $* " != *' --profile '* ]]
 case "$1" in
   --list-extensions)
     if [[ -f "$FAKE_STATE/code-extension" ]]; then cat "$FAKE_STATE/code-extension"; fi ;;
@@ -368,12 +368,19 @@ esac
 FAKE
 chmod +x "$work/bin/code"
 project 'path with spaces/with-code'
+unset VSCODE_PORTABLE VSCODE_APPDATA
+export XDG_CONFIG_HOME="$work/user-config"
+user_dir="$XDG_CONFIG_HOME/Code/User"
+mkdir -p "$user_dir"
+printf '{\n  "editor.fontSize": 18,\n  "dev.containers.dockerPath": "podman"\n}\n' > "$user_dir/settings.json"
+cp "$user_dir/settings.json" "$work/editor-settings"
 "$binary" code
 [[ -f "$FAKE_STATE/with-code.container" ]] || fail 'code did not create the project box'
 [[ -s "$FAKE_STATE/code-extension" ]] || fail 'missing Dev Containers extension'
 [[ $(cat "$FAKE_STATE/code-folders") == vscode-remote://attached-container+*'/path%20with%20spaces/with-code' ]] || fail 'incorrect remote folder URI'
-profile="$HOME/.config/devdistrobox/vscode/native-podman"
-named="$profile/User/globalStorage/ms-vscode-remote.remote-containers/nameConfigs/with-code.json"
+[[ ! -e "$HOME/.config/devdistrobox/vscode" ]] || fail 'a separate VS Code profile was created'
+cmp "$work/editor-settings" "$user_dir/settings.json" || fail 'existing VS Code settings were changed'
+named="$user_dir/globalStorage/ms-vscode-remote.remote-containers/nameConfigs/with-code.json"
 grep -Fq "\"remoteUser\": \"$(id -un)\"" "$named" || fail 'wrong VS Code remote user'
 printf '{"remoteUser":"%s","forwardPorts":[8080]}\n' "$(id -un)" > "$named"
 rm distrobox.ini
@@ -410,9 +417,11 @@ esac
 FAKE
 chmod +x "$work/flatpak-bin/flatpak"
 PATH="$work/flatpak-bin" "$binary" code
-wrapper="$HOME/.config/devdistrobox/vscode/flatpak-podman/container-engine"
+flatpak_user="$HOME/.var/app/com.visualstudio.code/config/Code/User"
+wrapper="$flatpak_user/devdistrobox-podman"
 [[ -x "$wrapper" ]] || fail 'missing Flatpak engine wrapper'
 grep -Fq 'flatpak-spawn --host podman' "$wrapper" || fail 'wrong Flatpak engine'
+grep -Fq "$wrapper" "$flatpak_user/settings.json" || fail 'default Flatpak profile does not use its engine wrapper'
 [[ $(wc -l < "$FAKE_STATE/code-folders") == 3 ]] || fail 'Flatpak did not open project'
 touch "$FAKE_STATE/flatpak-missing"
 PATH="$work/flatpak-bin" refuse_command code

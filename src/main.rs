@@ -8,7 +8,6 @@ use std::{
     env,
     ffi::{OsStr, OsString},
     io,
-    path::PathBuf,
     process::ExitCode,
 };
 
@@ -110,14 +109,10 @@ fn run(operation: Operation<'_>) -> io::Result<ExitCode> {
         }
         Operation::Rollback(key) => rollback(&project, key),
         Operation::Code => {
-            let home = env::var_os("HOME")
-                .filter(|value| !value.is_empty())
-                .ok_or_else(|| io::Error::other("HOME is required for VS Code settings"))?;
-            let config = PathBuf::from(home).join(".config/devdistrobox");
             let editor = vscode::Editor::find()?;
             let status = prepare_container(&project)?;
             if status == ExitCode::SUCCESS {
-                editor.open(&project, &config)?;
+                editor.open(&project)?;
             }
             Ok(status)
         }

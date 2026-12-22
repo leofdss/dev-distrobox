@@ -131,14 +131,38 @@ the Distrobox non-root user, and opens that directory with Dev Containers.
 It uses the host `code` command when available and tries Flatpak
 (`com.visualstudio.code`) otherwise.
 
-Dev Distrobox uses a separate VS Code data directory under
-`~/.config/devdistrobox/vscode` for each editor and engine. On first use
-it sets the engine and the attached container's remote user, and installs the
-Dev Containers extension if needed. Subsequent launches reuse the editor's
-saved settings and connection configuration.
+`box code` uses the same VS Code installation and user data as a normal launch
+of `code .` or the Flatpak app. It installs the Dev Containers extension if
+needed and initializes the named connection with the Distrobox user. Existing
+user settings and connection settings are preserved.
 
 On the first connection, Dev Containers asks whether you trust the container.
 Confirm in VS Code if you trust the container's origin.
+
+### Podman and Dev Containers
+
+Dev Containers chooses its executable through the VS Code user setting
+**Docker Path** (`dev.containers.dockerPath`), which defaults to `docker`.
+`box code` tells the extension which container to open. The extension uses the
+shared VS Code setting to choose how to reach it, so it may look in Docker and
+fail to find a container that Distrobox created in Podman. See the
+[VS Code documentation for Podman](https://code.visualstudio.com/remote/advancedcontainers/docker-options).
+
+For native VS Code with Podman, add this entry to your user `settings.json`.
+
+```json
+"dev.containers.dockerPath": "podman"
+```
+
+For Flatpak, set **Docker Path** to the full path of `devdistrobox-podman`
+under `~/.var/app/com.visualstudio.code/config/Code/User`. `box code` creates
+this launcher to call Podman on the host. For Docker, it creates
+`devdistrobox-docker` in the same directory.
+
+If the user `settings.json` is missing, `box code` creates it with the engine
+Distrobox selected. If it already exists, update **Docker Path** in VS Code
+when needed. This requirement applies only to `box code`. Terminal commands
+such as `box` and `box -- <command>` use Distrobox directly.
 
 ## Project architecture
 
