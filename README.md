@@ -3,47 +3,10 @@
 Dev Distrobox gives each project a development environment based on Distrobox.
 Use `box` from the terminal, or `box code` to work in VS Code.
 
-## Develop
+## Install
 
-1. On the Linux host, install Podman and the VS Code Dev Containers extension.
-2. In VS Code **User Settings**, set `dev.containers.dockerPath` to `podman`.
-3. Open this repo and run **Dev Containers: Reopen in Container** from the Command Palette.
-
-Run the checks in the container:
-
-```bash
-./scripts/check.sh
-cargo run --locked --offline -- --version
-```
-
-The development container mounts the repo at `/workspace`. Use the Linux host for
-real Distrobox integration tests. Run the simulated project container checks separately:
-
-```bash
-timeout 600 ./scripts/check-project-container.sh </dev/null
-```
-
-This Bash script builds offline, uses an isolated temporary HOME and fake Distrobox,
-and checks creation, reuse, conflicts, validation, failed or interrupted creation
-and retry, argument, stream and exit status forwarding, snapshot isolation,
-rollback and VS Code launcher selection.
-It needs no container engine and does not replace real host integration checks.
-
-## Build and install
-
-Run `./scripts/release.sh` in the dev container to build static Linux binaries for
-x86-64, ARM64 and RISC-V 64 in `dist/`. Pass one or more architecture names
-(`x86_64`, `aarch64`, `riscv64`) to select the output. The script also runs on
-Linux with the pinned Rust toolchain, the target standard libraries and the
-matching GNU C cross-compilers and libc development packages.
-
-Install a local build:
-
-```bash
-./scripts/install.sh "./dist/devdistrobox-linux-$(uname -m)"
-```
-
-After the first GitHub release, install the latest release:
+On Linux, set up Distrobox with Podman or Docker, then install the latest
+Dev Distrobox release.
 
 ```bash
 curl -fsSL https://raw.githubusercontent.com/leofdss/dev-distrobox/main/scripts/install.sh | bash
@@ -54,12 +17,31 @@ Add this directory to `PATH` if needed. An update can reuse the installer's
 `box` symlink. If another file or symlink already uses that name, the installer
 preserves it and stops.
 
-## Release
+## Quick start
 
-Develop on a branch and release from `main`. Push a version tag that matches
-`Cargo.toml`, such as `v0.1.0`. In GitHub Actions, start **Release** manually
-and enter that tag. The workflow builds the tagged source and publishes the three
-binaries. The build script works without GitHub.
+Run `box` from the project directory. To create its container, add a
+`distrobox.ini` file there. The section name must match the directory name,
+and that section must define an `image`. For this example, the directory is
+named `my-project`.
+
+```ini
+[my-project]
+image=docker.io/library/ubuntu:24.04
+```
+
+Run `box` from `my-project` to create the container and enter its shell.
+
+```bash
+box
+```
+
+Back in the host shell, run a single command inside the container or open
+the project in VS Code.
+
+```bash
+box -- pwd    # Run a command inside the container
+box code      # Open the project in VS Code
+```
 
 ## CLI
 
@@ -83,20 +65,6 @@ the same name is in use by a different directory. Store user configuration in
 the core CLI. The optional `box code` command requires VS Code.
 
 ## Project manifest
-
-Run `box` from the project directory. To create its container, add a
-`distrobox.ini` file there. The section name must match the directory name,
-and that section must define a nonempty `image` value. For a directory named
-`my-project`, use:
-
-```ini
-[my-project]
-image=docker.io/library/ubuntu:24.04
-```
-
-From that directory, run `box` to create and enter the container. After exiting
-the shell, run a single command with `box -- pwd` or open the project in VS Code
-with `box code`.
 
 The directory name must start with an ASCII letter or digit and contain only
 ASCII letters, digits, underscores, dots or hyphens. The CLI checks the matching
@@ -178,3 +146,143 @@ saved settings and connection configuration.
 
 On the first connection, Dev Containers asks whether you trust the container.
 Confirm in VS Code if you trust the container's origin.
+
+## Project architecture
+
+```mermaid
+flowchart TD
+    user["Terminal in the project directory"] --> cli
+
+    subgraph app["Dev Distrobox"]
+        cli["main.rs<br/>Parse and dispatch box commands"]
+        project["project.rs<br/>Project identity, ownership and locking"]
+        manifest["manifest.rs<br/>Load distrobox.ini"]
+        lifecycle["distrobox.rs<br/>Validate, create, enter, stop and remove"]
+        snapshots["snapshot.rs<br/>Save, list and verify snapshot images"]
+        editor["vscode.rs<br/>Configure and launch the editor"]
+
+        cli --> project
+        cli --> manifest
+        cli --> lifecycle
+        cli -->|snapshot or rollback| snapshots
+        cli -->|box code| editor
+    end
+
+    project --> claims["Local project claims and locks"]
+    manifest --> config["Project distrobox.ini"]
+    lifecycle --> distrobox["Distrobox"]
+    distrobox --> engine["Podman or Docker"]
+    snapshots -->|direct image operations| engine
+    engine --> container["Project container"]
+    editor --> vscode["Host VS Code with Dev Containers"]
+    vscode -.->|attaches to| container
+```
+
+## Develop
+
+Use a Linux host with rootless Podman, Distrobox and an installed version of
+`box` (see [Install](#install)). This setup was tested
+with Distrobox 1.8.2.5. The image includes VS Code, Distrobox, Podman, the
+pinned Rust toolchain and the release cross-compilers. Run these commands from
+a checkout named `dev-distrobox` to match the section in
+[distrobox.ini](distrobox.ini).
+
+```bash
+export DBX_CONTAINER_MANAGER=podman
+timeout 600 podman build --tag localhost/dev-distrobox-dev:local . </dev/null
+box
+```
+
+### Development architecture
+
+```mermaid
+flowchart TD
+    subgraph host["Linux host"]
+        checkout["Dev Distrobox checkout<br/>Containerfile and distrobox.ini"]
+        hostBox["box"]
+        hostDistrobox["Distrobox"]
+        hostPodman["Rootless Podman"]
+        image["Local development image"]
+        checkout -->|distrobox.ini| hostBox
+        checkout -->|podman build| image
+        hostBox --> hostDistrobox --> hostPodman
+    end
+
+    subgraph dev["Development container"]
+        editor["VS Code"]
+        tools["Rust toolchain, Git and cross-compilers"]
+        nestedBox["box built from the checkout"]
+        nestedDistrobox["Distrobox"]
+        nestedPodman["Nested rootless Podman"]
+        nestedBox --> nestedDistrobox --> nestedPodman
+    end
+
+    image -->|image for| dev
+    hostPodman -->|starts| dev
+    checkout -.->|shared files| dev
+    hostBox -.->|box -- code .| editor
+    nestedPodman -->|starts| project["Second project's container"]
+```
+
+The container opens in the checkout. It uses
+`~/.local/share/devdistrobox/development-home` for editor settings and nested
+Podman storage. Run this command from the checkout in a graphical Linux
+session to open the VS Code installed in the container.
+
+```bash
+box -- env -u VSCODE_IPC_HOOK_CLI code .
+```
+
+Install Rust Analyzer in this editor with the following command.
+
+```bash
+box -- env -u VSCODE_IPC_HOOK_CLI code --install-extension rust-lang.rust-analyzer
+```
+
+After changing the image or manifest, rerun the image build and apply the
+changes with `box rebuild`. The checkout and editor profile persist across
+rebuilds.
+
+From the container shell, use the nested Podman and Distrobox to test the CLI
+against a second project's manifest.
+
+Run the checks twice from the container shell.
+
+```bash
+timeout 600 ./scripts/check.sh </dev/null
+timeout 600 ./scripts/check.sh </dev/null
+cargo run --locked --offline -- --version
+```
+
+Run the simulated project container checks separately.
+
+```bash
+timeout 600 ./scripts/check-project-container.sh </dev/null
+```
+
+This Bash script builds offline, uses an isolated temporary HOME and fake Distrobox,
+and checks creation, reuse, conflicts, validation, failed or interrupted creation
+and retry, argument, stream and exit status forwarding, snapshot isolation,
+rollback and VS Code launcher selection.
+It needs no container engine. Use the nested engine for real integration checks.
+
+## Build from source
+
+Run `./scripts/release.sh` in the development container to build static Linux
+binaries for x86-64, ARM64 and RISC-V 64 in `dist/`. Pass one or more architecture
+names (`x86_64`, `aarch64`, `riscv64`) to select the output. The script also runs on
+Linux with the pinned Rust toolchain, the target standard libraries and the
+matching GNU C cross-compilers and libc development packages.
+
+Install a local build.
+
+```bash
+./scripts/install.sh "./dist/devdistrobox-linux-$(uname -m)"
+```
+
+## Release
+
+Develop on a branch and release from `main`. Push a version tag that matches
+`Cargo.toml`, such as `v0.1.0`. In GitHub Actions, start **Release** manually
+and enter that tag. The workflow builds the tagged source and publishes the three
+binaries. The build script works without GitHub.
