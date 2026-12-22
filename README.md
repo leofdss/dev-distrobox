@@ -155,3 +155,6 @@ Dev Distrobox uses a separate VS Code data directory under
 it sets the engine and the attached container's remote user, and installs the
 Dev Containers extension if needed. Subsequent launches reuse the editor's
 saved settings and connection configuration.
+
+On the first connection, Dev Containers asks whether you trust the container.
+Confirm in VS Code if you trust the container's origin.

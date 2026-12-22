@@ -54,7 +54,7 @@ Follow [AGENTS.md](AGENTS.md) for tests and validation.
   Try the Flatpak version when the `code` command is unavailable.
 - [x] Set up the Remote Development extensions and open the project inside the
   container as a non-root user.
-- [ ] Test host command selection and error handling. Verify that VS Code opens
+- [x] Test host command selection and error handling. Verify that VS Code opens
   the correct project and can edit files as the container user.
 
 ## 6. Prepare the first release — `chore/first-release`
