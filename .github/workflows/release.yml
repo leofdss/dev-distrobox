@@ -1,0 +1,41 @@
+name: Release
+
+on:
+  workflow_dispatch:
+    inputs:
+      tag:
+        description: Existing release tag (vX.Y.Z)
+        required: true
+        type: string
+
+permissions:
+  contents: write
+
+jobs:
+  release:
+    runs-on: ubuntu-24.04
+    steps:
+      - uses: actions/checkout@11bd71901bbe5b1630ceea73d27597364c9af683 # v4.2.2
+        with:
+          ref: refs/tags/${{ inputs.tag }}
+          persist-credentials: false
+      - name: Set up build targets
+        run: |
+          sudo apt-get update
+          sudo apt-get install -y --no-install-recommends gcc-aarch64-linux-gnu \
+            gcc-riscv64-linux-gnu libc6-dev-arm64-cross libc6-dev-riscv64-cross
+          rustup show
+          rustup target add aarch64-unknown-linux-gnu riscv64gc-unknown-linux-gnu
+      - name: Build and publish binaries
+        env:
+          GH_TOKEN: ${{ github.token }}
+          RELEASE_TAG: ${{ inputs.tag }}
+        run: |
+          ./scripts/check.sh
+          ./scripts/release.sh
+          version="$(dist/devdistrobox-linux-x86_64 --version)"
+          if [[ "$RELEASE_TAG" != "v${version#devdistrobox }" ]]; then
+            printf 'Tag %s does not match %s\n' "$RELEASE_TAG" "$version" >&2
+            exit 1
+          fi
+          gh release create "$RELEASE_TAG" --verify-tag --generate-notes dist/devdistrobox-linux-*
