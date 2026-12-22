@@ -59,11 +59,11 @@ Follow [AGENTS.md](AGENTS.md) for tests and validation.
 
 ## 6. Prepare the first release — `chore/first-release`
 
-- [ ] Update help and README examples for the implemented commands.
-- [ ] Run the standard checks in the dev container and the integration checks
+- [x] Update help and README examples for the implemented commands.
+- [x] Run the standard checks in the dev container and the integration checks
   on the host. Rebuild all three release binaries and verify their architecture
   and static linking.
-- [ ] Confirm the release version in `Cargo.toml` and `Cargo.lock`. Merge the
+- [x] Confirm the release version in `Cargo.toml` and `Cargo.lock`. Merge the
   release preparation branch into `main` and tag that commit with `vX.Y.Z`.
 - [ ] Run the GitHub **Release** workflow manually. Verify the three published
   assets and install from the published release on the host.

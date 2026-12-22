@@ -1,10 +1,7 @@
 # Dev Distrobox
 
-Dev Distrobox aims to give each project a development environment based on Distrobox.
-The Rust CLI will run from the terminal. VS Code is optional for end users.
-
-The CLI supports `box`, `box -- <command>`, `box stop`, `box rm`, `box rebuild`,
-`box snapshot`, `box snapshot list`, `box rollback <key>`, `box code`, `--help` and `--version`.
+Dev Distrobox gives each project a development environment based on Distrobox.
+Use `box` from the terminal, or `box code` to work in VS Code.
 
 ## Develop
 
@@ -75,6 +72,8 @@ binaries. The build script works without GitHub.
 | `box snapshot list` | Print one local snapshot key per line for the current project. |
 | `box rollback <key>` | Recreate the project container from a local snapshot. |
 | `box code` | Open the project in VS Code using the project container. |
+| `box --help` | Show the command reference. |
+| `box --version` | Show the installed version. |
 
 Use the current directory name for the container name. Report a conflict when
 the same name is in use by a different directory. Store user configuration in
@@ -93,6 +92,10 @@ and that section must define a nonempty `image` value. For a directory named
 image=docker.io/library/ubuntu:24.04
 ```
 
+From that directory, run `box` to create and enter the container. After exiting
+the shell, run a single command with `box -- pwd` or open the project in VS Code
+with `box code`.
+
 The directory name must start with an ASCII letter or digit and contain only
 ASCII letters, digits, underscores, dots or hyphens. The CLI checks the matching
 section and image, then asks Distrobox Assemble to validate the configuration
@@ -108,6 +111,10 @@ to Distrobox, but this host setup cannot preserve arbitrary argument bytes.
 Binary standard input is preserved.
 
 ## Container lifecycle
+
+Run `box stop` when you are done working, then `box` to start and enter the same
+container later. After changing `distrobox.ini`, run `box rebuild` to apply the
+new configuration. Use `box rm` to remove the container when you no longer need it.
 
 `box stop` succeeds when the container is missing or already stopped.
 `box rm` removes the container and releases the project claim only after confirming
@@ -129,6 +136,9 @@ Run `box snapshot` after creating the project container, then use
 as 64 lowercase hexadecimal characters. Images are stored by the Podman or Docker
 engine selected by Distrobox and are scoped to the project's canonical directory.
 Listing also works after removing the project container.
+
+To save the current state in a shell variable and restore it later in the same
+shell, run `key=$(box snapshot)` and then `box rollback "$key"` when ready.
 
 A snapshot captures the container filesystem. Mounted directories, including
 the project and home directories, are stored separately. Snapshot images are

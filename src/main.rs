@@ -24,6 +24,26 @@ enum Operation<'a> {
     Code,
 }
 
+const HELP: &str = "\
+Usage: box [command]
+
+Run from the project directory. The devdistrobox executable accepts the same commands.
+
+Commands:
+  box                        Enter the project container, creating it from distrobox.ini if needed.
+  box -- <command> [args...]  Run a command in the project container.
+  box stop                   Stop the project container.
+  box rm                     Remove the project container and release its project claim.
+  box rebuild                Recreate the project container from distrobox.ini.
+  box snapshot               Save the project container as a local image and print its key.
+  box snapshot list          List the project snapshot keys.
+  box rollback <key>         Recreate the project container from the specified snapshot.
+  box code                   Open the project in VS Code using the project container.
+
+Options:
+  -h, --help                 Show this help.
+  -V, --version              Show the version.";
+
 fn main() -> ExitCode {
     let args: Vec<_> = env::args_os().skip(1).collect();
     if let Some(operation) = parse_operation(&args) {
@@ -37,9 +57,7 @@ fn main() -> ExitCode {
     }
     if args.len() == 1 {
         if args[0] == "--help" || args[0] == "-h" {
-            println!(
-                "Usage: devdistrobox [stop | rm | rebuild | snapshot [list] | rollback <key> | code | -- <command> | --help | --version]\n\nEnter the current project's container, creating it from distrobox.ini when needed."
-            );
+            println!("{HELP}");
             return ExitCode::SUCCESS;
         }
         if args[0] == "--version" || args[0] == "-V" {

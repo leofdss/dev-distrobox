@@ -90,6 +90,8 @@ reject() {
   if "$binary" > "$work/out" 2> "$work/err"; then fail 'expected refusal'; fi
 }
 owner() { printf '%s/.config/devdistrobox/projects/%s.owner' "$HOME" "$1"; }
+help=$("$binary" --help)
+[[ "$help" == *'Usage: box [command]'* && "$help" == *'List the project snapshot keys.'* ]] || fail 'help command reference'
 project one/project
 "$binary"
 [[ -f "$FAKE_STATE/project.container" ]] || fail creation
