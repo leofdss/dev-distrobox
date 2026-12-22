@@ -3,7 +3,13 @@ mod manifest;
 mod project;
 mod snapshot;
 
-use std::{env, ffi::OsString, io, path::PathBuf, process::ExitCode};
+use std::{
+    env,
+    ffi::{OsStr, OsString},
+    io,
+    path::PathBuf,
+    process::ExitCode,
+};
 
 #[derive(Debug, PartialEq, Eq)]
 enum Operation<'a> {
@@ -13,6 +19,7 @@ enum Operation<'a> {
     Rebuild,
     Snapshot,
     SnapshotList,
+    Rollback(&'a OsStr),
 }
 
 fn main() -> ExitCode {
@@ -29,7 +36,7 @@ fn main() -> ExitCode {
     if args.len() == 1 {
         if args[0] == "--help" || args[0] == "-h" {
             println!(
-                "Usage: devdistrobox [stop | rm | rebuild | snapshot [list] | -- <command> | --help | --version]\n\nEnter the current project's container, creating it from distrobox.ini when needed."
+                "Usage: devdistrobox [stop | rm | rebuild | snapshot [list] | rollback <key> | -- <command> | --help | --version]\n\nEnter the current project's container, creating it from distrobox.ini when needed."
             );
             return ExitCode::SUCCESS;
         }
@@ -56,6 +63,10 @@ fn run(operation: Operation<'_>) -> io::Result<ExitCode> {
     let guard = project.lock(&PathBuf::from(home).join(".config/devdistrobox"))?;
     let state = distrobox::state(project.name())?;
     let exists = state.is_some();
+    if let Operation::Rollback(key) = operation {
+        rollback(&project, &guard, exists, key)?;
+        return Ok(ExitCode::SUCCESS);
+    }
     if operation == Operation::Snapshot {
         if !exists {
             return Err(io::Error::other(
@@ -119,6 +130,41 @@ fn run(operation: Operation<'_>) -> io::Result<ExitCode> {
     ))
 }
 
+fn rollback(
+    project: &project::Project,
+    guard: &project::OwnershipGuard,
+    exists: bool,
+    key: &OsStr,
+) -> io::Result<()> {
+    if exists {
+        guard.claim(true)?;
+    }
+    let image = snapshot::SnapshotImage::find(project, key)?;
+    let manifest = manifest::ProjectManifest::find(project.directory())
+        .map_err(|error| io::Error::other(format!("invalid project configuration: {error:?}")))?;
+    let source = manifest.with_snapshot_image(image.reference())?;
+    env::set_current_dir(manifest.project_dir())?;
+    distrobox::assemble_snapshot(
+        &source,
+        project.name(),
+        image.engine(),
+        image.reference(),
+        true,
+    )?;
+    guard.claim(exists)?;
+    if exists {
+        distrobox::remove(project.name())?;
+    }
+    distrobox::assemble_snapshot(&source, project.name(), image.engine(), image.reference(), false)
+        .and_then(|()| image.verify_container(project.name()))
+        .map_err(|error| {
+            io::Error::other(format!(
+                "rollback failed: {error}. The project claim and snapshot were retained. Correct the cause and retry with `box rollback {}`.",
+                key.to_string_lossy()
+            ))
+        })
+}
+
 fn parse_operation(args: &[OsString]) -> Option<Operation<'_>> {
     match args {
         [] => Some(Operation::Enter(None)),
@@ -130,6 +176,7 @@ fn parse_operation(args: &[OsString]) -> Option<Operation<'_>> {
         [arg, subcommand] if arg == "snapshot" && subcommand == "list" => {
             Some(Operation::SnapshotList)
         }
+        [arg, key] if arg == "rollback" => Some(Operation::Rollback(key)),
         _ => None,
     }
 }

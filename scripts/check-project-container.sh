@@ -25,8 +25,21 @@ case "$1" in
     done ;;
   assemble)
     name=${!#}
-    if [[ " $* " == *' --dry-run '* ]]; then
+    dry_run=false
+    if [[ " $* " == *' --dry-run '* ]]; then dry_run=true; fi
+    while [[ "$1" != --file ]]; do shift; done
+    if [[ "$2" == /dev/stdin ]]; then
+      rollback_manifest=$(cat)
+      rollback_image=$(awk -F= '$1 == "image" { print $2 }' <<< "$rollback_manifest")
+      [[ "$rollback_image" == "sha256:$(printf '%064d' 1)" ]]
+      [[ "$rollback_manifest" == *'home=/test-home'* ]]
+    fi
+    if "$dry_run"; then
       [[ ! -e "$FAKE_STATE/invalid" ]]
+      if [[ -n ${rollback_image:-} ]]; then
+        if [[ -e "$FAKE_STATE/wrong-plan-image" ]]; then rollback_image=alpine; fi
+        printf ' - Creating %s...\npodman create \n--name "%s"\n%s\n' "$name" "$name" "$rollback_image"
+      fi
     else
       printf 'create\n' >> "$FAKE_STATE/creates"
       [[ ! -e "$FAKE_STATE/fail" ]] || exit 9
@@ -35,6 +48,9 @@ case "$1" in
         exit 1
       fi
       printf 'Created\n' > "$FAKE_STATE/$name.container"
+      if [[ -n ${rollback_image:-} ]]; then
+        printf '%s\n' "$rollback_image" > "$FAKE_STATE/$name.image"
+      fi
     fi ;;
   stop)
     [[ $# == 3 && "$2" == --yes ]]
@@ -223,6 +239,14 @@ case "$1 $2" in
     if [[ -f "$FAKE_STATE/snapshot-label" && "$6" == "label=$(cat "$FAKE_STATE/snapshot-label")" ]]; then
       printf '%s\n' "$key"
     fi ;;
+  'image inspect')
+    [[ "$3" == --format && "$5" == "sha256:$key" ]]
+    [[ -f "$FAKE_STATE/snapshot-label" && ! -e "$FAKE_STATE/image-missing" ]]
+    label=$(cat "$FAKE_STATE/snapshot-label")
+    printf 'sha256:%s %s\n' "$key" "${label#*=}" ;;
+  'container inspect')
+    [[ "$3" == --format && "$5" == snapshots ]]
+    cat "$FAKE_STATE/$5.image" ;;
   *) exit 9 ;;
 esac
 FAKE
@@ -242,4 +266,39 @@ project snapshots
 "$binary" rm
 listed=$("$binary" snapshot list)
 [[ "$listed" == "$key" ]] || fail 'snapshot lost after container removal'
+printf '[snapshots]\nimage=alpine\nhome=/test-home\npull=true\n' > distrobox.ini
+cp distrobox.ini "$work/original.ini"
+"$binary" rebuild
+before=$(mutations)
+refuse_command rollback short
+[[ $(mutations) == "$before" ]] || fail 'invalid key mutated container'
+touch "$FAKE_STATE/image-missing"
+refuse_command rollback "$key"
+rm "$FAKE_STATE/image-missing"
+[[ $(mutations) == "$before" ]] || fail 'missing snapshot mutated container'
+touch "$FAKE_STATE/invalid"
+refuse_command rollback "$key"
+rm "$FAKE_STATE/invalid"
+[[ $(mutations) == "$before" ]] || fail 'invalid rollback dry run mutated container'
+touch "$FAKE_STATE/wrong-plan-image"
+refuse_command rollback "$key"
+rm "$FAKE_STATE/wrong-plan-image"
+[[ $(mutations) == "$before" ]] || fail 'rollback plan with different image mutated container'
+"$binary" rm
+project elsewhere/snapshots
+before=$(mutations)
+refuse_command rollback "$key"
+[[ $(mutations) == "$before" ]] || fail 'foreign snapshot mutated container'
+cd "$work/snapshots"
+"$binary" rebuild
+touch "$FAKE_STATE/fail"
+refuse_command rollback "$key"
+rm "$FAKE_STATE/fail"
+[[ ! -f "$FAKE_STATE/snapshots.container" ]] || fail 'failed rollback left original container'
+[[ -f "$(owner snapshots)" ]] || fail 'failed rollback released claim'
+[[ $(cat "$work/err") == *"box rollback $key"* ]] || fail 'missing rollback recovery command'
+"$binary" rollback "$key"
+[[ $(cat "$FAKE_STATE/snapshots.image") == "sha256:$key" ]] || fail 'rollback used the wrong image'
+cmp "$work/original.ini" distrobox.ini || fail 'rollback changed project manifest'
+cmp "$work/entries-before" "$FAKE_STATE/entries" || fail 'rollback entered container'
 printf 'Simulated project container checks passed.\n'

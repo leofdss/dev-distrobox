@@ -4,7 +4,7 @@ Dev Distrobox aims to give each project a development environment based on Distr
 The Rust CLI will run from the terminal. VS Code is optional for end users.
 
 The CLI supports `box`, `box -- <command>`, `box stop`, `box rm`, `box rebuild`,
-`box snapshot`, `box snapshot list`, `--help` and `--version`.
+`box snapshot`, `box snapshot list`, `box rollback <key>`, `--help` and `--version`.
 
 ## Develop
 
@@ -28,7 +28,7 @@ timeout 600 ./scripts/check-project-container.sh </dev/null
 
 This Bash script builds offline, uses an isolated temporary HOME and fake Distrobox,
 and checks creation, reuse, conflicts, validation, failed or interrupted creation
-and retry, argument, stream and exit status forwarding, and snapshot isolation.
+and retry, argument, stream and exit status forwarding, snapshot isolation and rollback.
 It needs no container engine and does not replace real host integration checks.
 
 ## Build and install
@@ -72,12 +72,12 @@ binaries. The build script works without GitHub.
 | `box rebuild` | Validate and recreate the project container without entering it. |
 | `box snapshot` | Save the project container as a local image and print its snapshot key. |
 | `box snapshot list` | Print one local snapshot key per line for the current project. |
+| `box rollback <key>` | Recreate the project container from a local snapshot. |
 
-Rollback and VS Code commands are planned:
+The VS Code command is planned:
 
 | Command | Behavior |
 | --- | --- |
-| `box rollback <key>` | Recreate the container from a snapshot. |
 | `box code` | Prepare the container, set up VS Code Remote Development and open the project as a non-root user. Try Flatpak when the host has no `code` command. |
 
 Use the current directory name for the container name. Report a conflict when
@@ -137,3 +137,11 @@ Listing also works after removing the project container.
 A snapshot captures the container filesystem. Mounted directories, including
 the project and home directories, are stored separately. Snapshot images are
 untagged, so engine image pruning can remove them.
+
+Pass a full key printed by `box snapshot list` to `box rollback <key>`.
+Rollback checks the snapshot and the current project's `distrobox.ini` before
+removing the existing container. It uses the current manifest for mounts and
+other container settings, with the local snapshot as the image source. A
+missing container can also be restored. Rollback replaces the container
+writable layer and preserves mounted data. If recreation fails, fix the
+reported error and retry with the same key.

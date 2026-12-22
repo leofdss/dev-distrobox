@@ -43,9 +43,9 @@ Follow [AGENTS.md](AGENTS.md) for tests and validation.
 - [x] Define snapshot keys and how they map to images for the current project.
 - [x] Implement `box snapshot` and `box snapshot list`. Use Distrobox where
   possible and detect the engine before making a direct engine call.
-- [ ] Implement `box rollback <key>`. Verify the key and image before removing
+- [x] Implement `box rollback <key>`. Verify the key and image before removing
   the current container. Report recovery steps if recreation fails.
-- [ ] Test invalid keys, project isolation and failed restore. Verify a snapshot
+- [x] Test invalid keys, project isolation and failed restore. Verify a snapshot
   and rollback on the host.
 
 ## 5. Open VS Code in the project container — `feat/vscode-remote`
