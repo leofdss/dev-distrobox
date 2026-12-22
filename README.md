@@ -62,18 +62,17 @@ box code      # Open the project in VS Code
 | `box --help` | Show the command reference. |
 | `box --version` | Show the installed version. |
 
-Use the current directory name for the container name. Report a conflict when
-the same name is in use by a different directory. Store user configuration in
-`~/.config/devdistrobox`. Distrobox is the only required external program for
-the core CLI. The optional `box code` command requires VS Code.
+`box` uses the current directory name to select a container in Distrobox. An
+existing container with that name is usable whether it was created with `box`
+or Distrobox directly. Directories with the same name address the same container
+when Distrobox uses the same engine. Distrobox is the only required external
+program for the core CLI. The optional `box code` command requires VS Code.
 
 ## Project manifest
 
 The directory name must start with an ASCII letter or digit and contain only
-ASCII letters, digits, underscores, dots or hyphens. The CLI checks the matching
-section and image, then asks Distrobox Assemble to validate the configuration
-with a dry run before recording ownership or creating the container.
-Distrobox Assemble interprets the remaining options. An existing project
+ASCII letters, digits, underscores, dots or hyphens. Distrobox Assemble reads
+`distrobox.ini` and selects the section named after the directory. An existing
 container can be entered without a manifest.
 
 On the tested Linux host (Distrobox 1.8.2.5 with Podman), command arguments
@@ -91,24 +90,15 @@ Run `box stop` when you are done working, then `box` to start and enter the same
 container later. After changing `distrobox.ini`, run `box rebuild` to apply the
 new configuration. Use `box rm` to remove the container when you no longer need it.
 
-`box stop` succeeds when the container is missing or already stopped.
-`box rm` removes the container and releases the project claim only after confirming
-its disappearance. A missing container succeeds and releases a stale project claim.
-Project claims record the Distrobox engine. If you switch from Podman to Docker,
-for example, select Podman again before operating on a project claimed there.
-Claims written by v0.1.0 acquire their engine when the existing container is found.
-If a legacy container is missing, verify its absence in the original engine before
-removing its stale `~/.config/devdistrobox/projects/<name>.owner` file.
-Removal and rebuild delete data in the container writable layer. The mounted home
-directory is kept. Failed removal keeps
-the claim so the same project can retry.
+`box stop` succeeds when the container is missing or already stopped. `box rm`
+also succeeds when the container is missing. These commands use the current
+Distrobox engine. Existing files under `~/.config/devdistrobox/projects` from
+older versions are ignored and can be left in place.
 
-`box rebuild` checks that the manifest's dry run produces one container with a
-single image before removal, then recreates the container
-without entering it. It also creates a missing container. Ownership stays claimed
-through removal and failed or interrupted recreation, allowing the same project to
-retry. All lifecycle commands refuse containers claimed by another project or
-existing containers without a claim. The project name lock covers every mutation.
+`box rebuild` checks the Distrobox Assemble dry run before removal, then
+recreates the container without entering it. It also creates a missing
+container. Removal and rebuild delete data in the container writable layer and
+preserve the mounted home directory.
 
 ## Snapshots
 
@@ -158,7 +148,7 @@ flowchart TD
 
     subgraph app["Dev Distrobox"]
         cli["main.rs<br/>Parse and dispatch box commands"]
-        project["project.rs<br/>Project identity, ownership and locking"]
+        project["project.rs<br/>Project path and container name"]
         manifest["manifest.rs<br/>Load distrobox.ini"]
         lifecycle["distrobox.rs<br/>Validate, create, enter, stop and remove"]
         snapshots["snapshot.rs<br/>Save, list and verify snapshot images"]
@@ -171,7 +161,6 @@ flowchart TD
         cli -->|box code| editor
     end
 
-    project --> claims["Local project claims and locks"]
     manifest --> config["Project distrobox.ini"]
     lifecycle --> distrobox["Distrobox"]
     distrobox --> engine["Podman or Docker"]
@@ -211,10 +200,8 @@ Podman selected. The manifest, image and container work with Distrobox alone.
 
 ### Use `box`
 
-With [`box` installed](#install), run it in the same shell. It creates the
-container on first use and enters it. `box` records project ownership for its
-lifecycle commands, so a container created directly with Distrobox continues to
-be managed with Distrobox.
+With [`box` installed](#install), run it in the same shell. It enters the
+existing `dev-distrobox` container or creates it from `distrobox.ini` on first use.
 
 ```bash
 box
@@ -290,9 +277,9 @@ timeout 600 ./scripts/check-project-container.sh </dev/null
 ```
 
 This Bash script builds offline, uses an isolated temporary HOME and fake Distrobox,
-and checks creation, reuse, conflicts, validation, failed or interrupted creation
-and retry, argument, stream and exit status forwarding, snapshot isolation,
-rollback and VS Code launcher selection.
+and checks creation, reuse of Distrobox containers by name, validation before
+rebuild, failed or interrupted creation and retry, argument, stream and exit
+status forwarding, snapshot isolation, rollback and VS Code launcher selection.
 It needs no container engine. Use the nested engine for real integration checks.
 
 ## Build from source

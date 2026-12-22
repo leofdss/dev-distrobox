@@ -14,6 +14,7 @@ set -euo pipefail
 case "$1" in
   create)
     [[ "$2" == --dry-run && "$3" == --yes ]]
+    printf 'probe\n' >> "$FAKE_STATE/probes"
     printf '%s create \n--name probe\n' "${DBX_CONTAINER_MANAGER:-podman}" ;;
   list)
     printf 'ID | NAME | STATUS | IMAGE\n'
@@ -34,6 +35,11 @@ case "$1" in
       rollback_image=$(awk -F= '$1 == "image" { print $2 }' <<< "$rollback_manifest")
       [[ "$rollback_image" == "sha256:$(printf '%064d' 1)" ]]
       [[ "$rollback_manifest" == *'home=/test-home'* ]]
+    elif [[ ! -r "$2" ]]; then
+      printf 'Distrobox could not read the manifest\n' >&2
+      exit 17
+    elif ! grep -Fxq "[$name]" "$2"; then
+      exit 0
     fi
     if "$dry_run"; then
       [[ ! -e "$FAKE_STATE/invalid" ]]
@@ -97,49 +103,54 @@ project() {
 reject() {
   if "$binary" > "$work/out" 2> "$work/err"; then fail 'expected refusal'; fi
 }
-owner() { printf '%s/.config/devdistrobox/projects/%s.owner' "$HOME" "$1"; }
 help=$("$binary" --help)
 [[ "$help" == *'Usage: box [command]'* && "$help" == *'List the project snapshot keys.'* ]] || fail 'help command reference'
+
+# A container created directly with Distrobox is accessible by name.
+project external
+touch "$FAKE_STATE/external.container"
+rm distrobox.ini
+"$binary" -- true
+[[ $(cat "$FAKE_STATE/external.container") == Up ]] || fail 'external container was not entered'
+[[ ! -e "$HOME/.config/devdistrobox/projects" ]] || fail 'container registry created'
+[[ ! -e "$FAKE_STATE/probes" ]] || fail 'container entry probed the engine'
+rm "$FAKE_STATE/external.container" "$FAKE_STATE/entries"
+
 project one/project
 "$binary"
 [[ -f "$FAKE_STATE/project.container" ]] || fail creation
 printf 'project\n' > "$work/expected"
 cmp "$work/expected" "$FAKE_STATE/entries"
-cmp -s "$(owner project)" <(printf '%s\0podman' "$PWD") || fail ownership
+[[ ! -e "$HOME/.config/devdistrobox/projects" ]] || fail 'creation wrote a registry'
 rm distrobox.ini
 "$binary"
 [[ $(wc -l < "$FAKE_STATE/creates") == 1 ]] || fail reuse
 printf 'project\nproject\n' > "$work/expected"
 cmp "$work/expected" "$FAKE_STATE/entries"
 project two/project
-reject
-grep -q 'different project directory' "$work/err" || fail conflict
+mkdir -p "$HOME/.config/devdistrobox/projects"
+legacy_owner="$HOME/.config/devdistrobox/projects/project.owner"
+printf '%s\0podman' "$work/one/project" > "$legacy_owner"
+"$binary"
+[[ $(wc -l < "$FAKE_STATE/creates") == 1 ]] || fail 'same name did not reuse container'
+cmp "$legacy_owner" <(printf '%s\0podman' "$work/one/project") || fail 'old registry was modified'
 project missing
 rm distrobox.ini
-reject
-[[ ! -e "$(owner missing)" ]] || fail 'missing manifest claimed'
+status=0
+"$binary" > "$work/out" 2> "$work/err" || status=$?
+[[ "$status" == 17 ]] || fail 'manifest failure status was not forwarded'
+cmp "$work/err" <(printf 'Distrobox could not read the manifest\n') || fail 'manifest failure message was changed'
 project invalid
 printf '[wrong]\nimage=alpine\n' > distrobox.ini
 reject
-[[ ! -e "$(owner invalid)" ]] || fail 'invalid manifest claimed'
-project dryrun
-touch "$FAKE_STATE/invalid"
-reject
-[[ ! -e "$(owner dryrun)" ]] || fail 'failed dry run claimed'
-rm "$FAKE_STATE/invalid"
 for mode in fail interrupt; do
   project "$mode"
   touch "$FAKE_STATE/$mode"
   reject
-  [[ -f "$(owner "$mode")" ]] || fail 'retry claim missing'
   rm "$FAKE_STATE/$mode"
   "$binary"
   [[ -f "$FAKE_STATE/$mode.container" ]] || fail retry
 done
-project external
-touch "$FAKE_STATE/external.container"
-reject
-[[ ! -e "$(owner external)" ]] || fail 'external container adopted'
 project forwarding
 printf 'input\0\377\n' > "$work/input"
 set +e
@@ -164,10 +175,8 @@ mutations() {
 project lifecycle
 "$binary" stop
 "$binary" rm
-[[ ! -e "$(owner lifecycle)" ]] || fail 'missing rm claimed'
 "$binary" rebuild
 [[ -f "$FAKE_STATE/lifecycle.container" ]] || fail 'missing rebuild creation'
-[[ -f "$(owner lifecycle)" ]] || fail 'rebuild ownership'
 printf 'Up 3 seconds\n' > "$FAKE_STATE/lifecycle.container"
 "$binary" stop
 [[ $(cat "$FAKE_STATE/lifecycle.container") == Exited ]] || fail 'stop state'
@@ -181,19 +190,17 @@ printf 'Up 3 seconds\n' > "$FAKE_STATE/lifecycle.container"
 touch "$FAKE_STATE/stop-fail"
 refuse_command stop
 rm "$FAKE_STATE/stop-fail"
-[[ -f "$(owner lifecycle)" ]] || fail 'stop failure released claim'
+[[ $(cat "$FAKE_STATE/lifecycle.container") == 'Up 3 seconds' ]] || fail 'failed stop changed container state'
 touch "$FAKE_STATE/stop-noop"
 refuse_command stop
 rm "$FAKE_STATE/stop-noop"
-[[ -f "$(owner lifecycle)" ]] || fail 'stop postcondition released claim'
 touch "$FAKE_STATE/rm-fail"
 refuse_command rm
 rm "$FAKE_STATE/rm-fail"
-[[ -f "$(owner lifecycle)" ]] || fail 'rm failure released claim'
+[[ -f "$FAKE_STATE/lifecycle.container" ]] || fail 'failed removal removed container'
 touch "$FAKE_STATE/rm-noop"
 refuse_command rm
 rm "$FAKE_STATE/rm-noop"
-[[ -f "$(owner lifecycle)" ]] || fail 'rm postcondition released claim'
 # Manifest validation must precede destruction.
 cp distrobox.ini "$work/valid.ini"
 printf '[wrong]\nimage=alpine\n' > distrobox.ini
@@ -208,51 +215,32 @@ rm "$FAKE_STATE/invalid"
 touch "$FAKE_STATE/fail"
 refuse_command rebuild
 rm "$FAKE_STATE/fail"
-[[ -f "$(owner lifecycle)" ]] || fail 'rebuild failure released claim'
 "$binary" rebuild
 [[ -f "$FAKE_STATE/lifecycle.container" ]] || fail 'rebuild retry'
 [[ $(cat "$FAKE_STATE/lifecycle.container") == Created ]] || fail 'replacement running'
 "$binary" rm
-[[ ! -e "$FAKE_STATE/lifecycle.container" && ! -e "$(owner lifecycle)" ]] || fail 'rm cleanup'
+[[ ! -e "$FAKE_STATE/lifecycle.container" ]] || fail 'rm cleanup'
 "$binary" rebuild
 rm "$FAKE_STATE/lifecycle.container"
 "$binary" rm
-[[ ! -e "$(owner lifecycle)" ]] || fail 'stale claim retained'
 project strangers/shared
-touch "$FAKE_STATE/shared.container"
-for command in stop rm rebuild; do
-  before=$(mutations)
-  refuse_command "$command"
-  [[ $(mutations) == "$before" ]] || fail 'unclaimed mutation'
-done
-rm "$FAKE_STATE/shared.container"
+printf 'Up\n' > "$FAKE_STATE/shared.container"
+"$binary" stop
+[[ $(cat "$FAKE_STATE/shared.container") == Exited ]] || fail 'stop did not target existing Distrobox'
 "$binary" rebuild
-project other/shared
-for command in stop rm rebuild; do
-  before=$(mutations)
-  refuse_command "$command"
-  [[ $(mutations) == "$before" ]] || fail 'foreign project mutation'
-done
+[[ $(cat "$FAKE_STATE/shared.container") == Created ]] || fail 'rebuild did not replace existing Distrobox'
+"$binary" rm
+[[ ! -e "$FAKE_STATE/shared.container" ]] || fail 'rm did not target existing Distrobox'
 cmp "$work/entries-before" "$FAKE_STATE/entries" || fail 'lifecycle entered container'
 
 project engine-switch
 "$binary" rebuild
-cp "$(owner engine-switch)" "$work/engine-owner"
-DBX_CONTAINER_MANAGER=docker refuse_command rm
-cmp "$(owner engine-switch)" "$work/engine-owner" || fail 'foreign engine changed the claim'
-[[ -f "$FAKE_STATE/engine-switch.container" ]] || fail 'foreign engine removed the container'
+DBX_CONTAINER_MANAGER=docker "$binary" rm
+[[ -f "$FAKE_STATE/engine-switch.container" ]] || fail 'rm on Docker affected the Podman container'
 "$binary" rm
-[[ ! -e "$(owner engine-switch)" ]] || fail 'original engine could not release its claim'
-
-project legacy-claim
-printf %s "$PWD" > "$(owner legacy-claim)"
-touch "$FAKE_STATE/legacy-claim.container"
-DBX_CONTAINER_MANAGER=docker refuse_command rm
-cmp "$(owner legacy-claim)" <(printf %s "$PWD") || fail 'foreign engine changed a legacy claim'
-"$binary" stop
-cmp "$(owner legacy-claim)" <(printf '%s\0podman' "$PWD") || fail 'legacy claim was not migrated'
-"$binary" rm
-[[ ! -e "$(owner legacy-claim)" ]] || fail 'migrated claim could not be released'
+[[ ! -e "$FAKE_STATE/engine-switch.container" ]] || fail 'Podman could not remove its container'
+[[ ! -e "$FAKE_STATE/probes" ]] || fail 'container lifecycle probed the engine'
+[[ $(ls "$HOME/.config/devdistrobox/projects") == project.owner ]] || fail 'lifecycle wrote a registry entry'
 
 project duplicate-image
 "$binary" rebuild
@@ -316,7 +304,6 @@ key=$("$binary" snapshot)
 listed=$("$binary" snapshot list)
 [[ "$listed" == "$key" ]] || fail 'snapshot list'
 project elsewhere/snapshots
-refuse_command snapshot
 listed=$("$binary" snapshot list)
 [[ -z "$listed" ]] || fail 'foreign snapshot listed'
 project snapshots
@@ -352,7 +339,6 @@ touch "$FAKE_STATE/fail"
 refuse_command rollback "$key"
 rm "$FAKE_STATE/fail"
 [[ ! -f "$FAKE_STATE/snapshots.container" ]] || fail 'failed rollback left original container'
-[[ -f "$(owner snapshots)" ]] || fail 'failed rollback released claim'
 [[ $(cat "$work/err") == *"box rollback $key"* ]] || fail 'missing rollback recovery command'
 "$binary" rollback "$key"
 [[ $(cat "$FAKE_STATE/snapshots.image") == "sha256:$key" ]] || fail 'rollback used the wrong image'
@@ -395,9 +381,6 @@ before=$(mutations)
 "$binary" code
 [[ $(mutations) == "$before" ]] || fail 'code did not reuse container'
 grep -Fq '"forwardPorts":[8080]' "$named" || fail 'code overwrote an existing connection setting'
-project other/with-code
-refuse_command code
-[[ $(wc -l < "$FAKE_STATE/code-folders") == 2 ]] || fail 'code accepted a foreign container'
 cd "$work/path with spaces/with-code"
 touch "$FAKE_STATE/code-launch-failed"
 refuse_command code

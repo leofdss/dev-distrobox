@@ -3,14 +3,23 @@ use std::{
     io::{self, Write},
     os::fd::AsFd,
     path::Path,
-    process::{Command, ExitStatus, Stdio},
+    process::{Command, ExitCode, ExitStatus, Stdio},
 };
+
+fn exit_code(status: ExitStatus) -> ExitCode {
+    ExitCode::from(
+        status
+            .code()
+            .and_then(|code| u8::try_from(code).ok())
+            .unwrap_or(1),
+    )
+}
 
 pub fn exists(name: &str) -> io::Result<bool> {
     Ok(state(name)?.is_some())
 }
 
-pub fn state(name: &str) -> io::Result<Option<String>> {
+fn state(name: &str) -> io::Result<Option<String>> {
     let output = Command::new("distrobox")
         .args(["list", "--no-color"])
         .stderr(Stdio::inherit())
@@ -44,7 +53,7 @@ fn find_status<'a>(listing: &'a str, name: &str) -> io::Result<Option<&'a str>> 
     Ok(found)
 }
 
-pub fn assemble(manifest: &Path, name: &str) -> io::Result<()> {
+pub fn assemble(manifest: &Path, name: &str) -> io::Result<ExitCode> {
     // Keep progress messages out of the stdout of a command run after creation.
     let diagnostics = io::stderr().as_fd().try_clone_to_owned()?;
     let status = Command::new("distrobox")
@@ -54,14 +63,14 @@ pub fn assemble(manifest: &Path, name: &str) -> io::Result<()> {
         .stdout(Stdio::from(diagnostics))
         .status()?;
     if !status.success() {
-        return Err(io::Error::other("distrobox assemble create failed"));
+        return Ok(exit_code(status));
     }
     if !exists(name)? {
         return Err(io::Error::other(
             "distrobox assemble succeeded without creating the project container",
         ));
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 pub fn assemble_snapshot(
@@ -114,8 +123,8 @@ pub fn assemble_snapshot(
     Ok(())
 }
 
-pub fn enter(name: &str, command: Option<&[std::ffi::OsString]>) -> io::Result<ExitStatus> {
-    enter_command(name, command).status()
+pub fn enter(name: &str, command: Option<&[OsString]>) -> io::Result<ExitCode> {
+    enter_command(name, command).status().map(exit_code)
 }
 
 pub fn workspace_user(name: &str, directory: &Path) -> io::Result<String> {
@@ -141,7 +150,7 @@ pub fn workspace_user(name: &str, directory: &Path) -> io::Result<String> {
     Ok(user.to_owned())
 }
 
-pub fn selected_engine() -> io::Result<&'static str> {
+fn selected_engine() -> io::Result<&'static str> {
     // Let Distrobox resolve its config files and environment.
     let command = capture(
         Command::new("distrobox").env("DBX_VERBOSE", "false").args([
@@ -199,21 +208,20 @@ fn enter_command(name: &str, command: Option<&[OsString]>) -> Command {
     process
 }
 
-pub fn validate(manifest: &Path, name: &str) -> io::Result<()> {
-    let text = std::fs::read_to_string(manifest)?;
-    if !has_project_image(&text, name) {
-        return Err(io::Error::other(format!(
-            "distrobox.ini needs a [{name}] section with a nonempty image value"
-        )));
+pub fn validate(manifest: &Path, name: &str) -> io::Result<ExitCode> {
+    let output = Command::new("distrobox")
+        .args(["assemble", "create", "--dry-run", "--file"])
+        .arg(manifest)
+        .args(["--name", name])
+        .stderr(Stdio::inherit())
+        .output()?;
+    if !output.status.success() {
+        return Ok(exit_code(output.status));
     }
-    let plan = capture(
-        Command::new("distrobox")
-            .args(["assemble", "create", "--dry-run", "--file"])
-            .arg(manifest)
-            .args(["--name", name]),
-        "distrobox.ini validation",
-    )?;
-    validate_create_plan(&plan)
+    let plan = std::str::from_utf8(&output.stdout)
+        .map_err(|_| io::Error::other("distrobox returned an invalid create plan"))?;
+    validate_create_plan(plan)?;
+    Ok(ExitCode::SUCCESS)
 }
 
 fn validate_create_plan(plan: &str) -> io::Result<()> {
@@ -240,35 +248,22 @@ fn validate_create_plan(plan: &str) -> io::Result<()> {
     Ok(())
 }
 
-fn has_project_image(text: &str, name: &str) -> bool {
-    let mut selected = false;
-    for line in text.lines().map(str::trim) {
-        if line.starts_with('[') && line.ends_with(']') {
-            selected = &line[1..line.len() - 1] == name;
-        } else if selected
-            && let Some((key, value)) = line.split_once('=')
-            && key.trim() == "image"
-            && !value.trim().trim_matches(['\'', '"']).is_empty()
-        {
-            return true;
-        }
-    }
-    false
-}
-
-pub fn stop(name: &str, status: &str) -> io::Result<()> {
-    if !active_status(status)? {
-        return Ok(());
+pub fn stop(name: &str) -> io::Result<ExitCode> {
+    if !running(name)? {
+        return Ok(ExitCode::SUCCESS);
     }
     let status = Command::new("distrobox")
         .args(["stop", "--yes", name])
         .status()?;
-    if !status.success() || running(name)? {
+    if !status.success() {
+        return Ok(exit_code(status));
+    }
+    if running(name)? {
         return Err(io::Error::other(
             "distrobox stop failed to stop the project container",
         ));
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 fn running(name: &str) -> io::Result<bool> {
@@ -290,16 +285,22 @@ fn active_status(status: &str) -> io::Result<bool> {
     }
 }
 
-pub fn remove(name: &str) -> io::Result<()> {
+pub fn remove(name: &str) -> io::Result<ExitCode> {
+    if !exists(name)? {
+        return Ok(ExitCode::SUCCESS);
+    }
     let status = Command::new("distrobox")
         .args(["rm", "--force", name])
         .status()?;
-    if !status.success() || exists(name)? {
+    if !status.success() {
+        return Ok(exit_code(status));
+    }
+    if exists(name)? {
         return Err(io::Error::other(
-            "distrobox rm failed to remove the project container; ownership retained",
+            "distrobox rm failed to remove the project container",
         ));
     }
-    Ok(())
+    Ok(ExitCode::SUCCESS)
 }
 
 #[cfg(test)]
