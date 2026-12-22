@@ -1,0 +1,5 @@
+*
+!rust-toolchain.toml
+!dev/
+!dev/setup-podman.sh
+!dev/podman

@@ -37,8 +37,8 @@ Keep project rules and decisions in this repository.
 - Use Distrobox for container operations. Detect the engine before calling it
   directly when Distrobox does not cover an operation. Distrobox is the only
   external program required by the core CLI. The `box code` command uses VS Code.
-- Develop in the repo's Dev Container with VS Code and Podman on the Linux host.
-  Run integration checks that need real containers with the host's Distrobox.
+- Develop in the repo's Distrobox environment. Follow the README to build the
+  image, start it with `box` and open the VS Code installed inside it.
 - Use Bash for shell commands. Run long, non-interactive commands in the foreground
   with a timeout and closed stdin. Keep interactive terminal sessions available for
   commands that intentionally open a shell.
@@ -52,7 +52,7 @@ Keep project rules and decisions in this repository.
   separately from the default suite.
 - Keep the Rust version pinned in `rust-toolchain.toml` and commit `Cargo.lock`.
   Use the same entry point as the release workflow for formatting, Clippy and tests.
-- Run the check twice inside the dev container to confirm the same result.
+- Run the check twice inside the development container to confirm the same result.
 
   ```bash
   timeout 600 ./scripts/check.sh </dev/null
