@@ -91,6 +91,19 @@ pub struct OwnershipGuard {
 }
 
 impl OwnershipGuard {
+    pub fn release(&self) -> io::Result<()> {
+        if self.check_owner()? {
+            fs::remove_file(&self.owner)?;
+            fs::File::open(
+                self.owner
+                    .parent()
+                    .ok_or_else(|| invalid("missing owner parent"))?,
+            )?
+            .sync_all()?;
+        }
+        Ok(())
+    }
+
     fn check_owner(&self) -> io::Result<bool> {
         match fs::read(&self.owner) {
             Ok(bytes) => compare_owner(&bytes, &self.directory).map(|()| true),

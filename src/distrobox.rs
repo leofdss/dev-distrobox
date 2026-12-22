@@ -5,6 +5,10 @@ use std::{
 };
 
 pub fn exists(name: &str) -> io::Result<bool> {
+    Ok(state(name)?.is_some())
+}
+
+pub fn state(name: &str) -> io::Result<Option<String>> {
     let output = Command::new("distrobox")
         .args(["list", "--no-color"])
         .stderr(Stdio::inherit())
@@ -14,10 +18,10 @@ pub fn exists(name: &str) -> io::Result<bool> {
     }
     let listing = std::str::from_utf8(&output.stdout)
         .map_err(|_| io::Error::other("distrobox list returned invalid UTF-8"))?;
-    contains_name(listing, name)
+    Ok(find_status(listing, name)?.map(str::to_owned))
 }
 
-fn contains_name(listing: &str, name: &str) -> io::Result<bool> {
+fn find_status<'a>(listing: &'a str, name: &str) -> io::Result<Option<&'a str>> {
     let mut lines = listing.lines().filter(|line| !line.trim().is_empty());
     let header = lines
         .next()
@@ -25,13 +29,15 @@ fn contains_name(listing: &str, name: &str) -> io::Result<bool> {
     if header.split('|').map(str::trim).collect::<Vec<_>>() != ["ID", "NAME", "STATUS", "IMAGE"] {
         return Err(io::Error::other("unrecognized distrobox list format"));
     }
-    let mut found = false;
+    let mut found = None;
     for line in lines {
         let fields: Vec<_> = line.split('|').map(str::trim).collect();
         if fields.len() != 4 || fields[1].is_empty() {
             return Err(io::Error::other("unrecognized distrobox list row"));
         }
-        found |= fields[1] == name;
+        if fields[1] == name && found.is_none() {
+            found = Some(fields[2]);
+        }
     }
     Ok(found)
 }
@@ -97,26 +103,73 @@ fn has_project_image(text: &str, name: &str) -> bool {
     false
 }
 
+pub fn stop(name: &str, status: &str) -> io::Result<()> {
+    if !active_status(status)? {
+        return Ok(());
+    }
+    let status = Command::new("distrobox")
+        .args(["stop", "--yes", name])
+        .status()?;
+    if !status.success() || running(name)? {
+        return Err(io::Error::other(
+            "distrobox stop failed to stop the project container",
+        ));
+    }
+    Ok(())
+}
+
+fn running(name: &str) -> io::Result<bool> {
+    match state(name)? {
+        Some(status) => active_status(&status),
+        None => Ok(false),
+    }
+}
+
+fn active_status(status: &str) -> io::Result<bool> {
+    let status = status.to_ascii_lowercase();
+    let word = status.split_whitespace().next().unwrap_or("");
+    match word {
+        "up" | "running" => Ok(true),
+        "exited" | "stopped" | "created" | "configured" => Ok(false),
+        _ => Err(io::Error::other(
+            "unrecognized container status; refusing to assume it is stopped",
+        )),
+    }
+}
+
+pub fn remove(name: &str) -> io::Result<()> {
+    let status = Command::new("distrobox")
+        .args(["rm", "--force", name])
+        .status()?;
+    if !status.success() || exists(name)? {
+        return Err(io::Error::other(
+            "distrobox rm failed to remove the project container; ownership retained",
+        ));
+    }
+    Ok(())
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
     #[test]
     fn matches_exact_name_in_name_column() {
         let listing = "ID | NAME | STATUS | IMAGE\nabc | project-other | Up | project\n";
-        assert!(!contains_name(listing, "project").unwrap());
+        assert!(find_status(listing, "project").unwrap().is_none());
     }
     #[test]
     fn finds_stopped_container() {
         assert!(
-            contains_name(
+            find_status(
                 "ID | NAME | STATUS | IMAGE\nabc | project | Exited | alpine\n",
                 "project"
             )
             .unwrap()
+            .is_some()
         );
     }
     #[test]
     fn refuses_unknown_output() {
-        assert!(contains_name("unexpected", "project").is_err());
+        assert!(find_status("unexpected", "project").is_err());
     }
 }
