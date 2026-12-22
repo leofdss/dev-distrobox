@@ -65,5 +65,5 @@ Follow [AGENTS.md](AGENTS.md) for tests and validation.
   and static linking.
 - [x] Confirm the release version in `Cargo.toml` and `Cargo.lock`. Merge the
   release preparation branch into `main` and tag that commit with `vX.Y.Z`.
-- [ ] Run the GitHub **Release** workflow manually. Verify the three published
+- [x] Run the GitHub **Release** workflow manually. Verify the three published
   assets and install from the published release on the host.
