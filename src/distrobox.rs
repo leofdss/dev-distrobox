@@ -1,6 +1,7 @@
 use std::{
     ffi::OsString,
     io::{self, Write},
+    os::fd::AsFd,
     path::Path,
     process::{Command, ExitStatus, Stdio},
 };
@@ -44,10 +45,13 @@ fn find_status<'a>(listing: &'a str, name: &str) -> io::Result<Option<&'a str>> 
 }
 
 pub fn assemble(manifest: &Path, name: &str) -> io::Result<()> {
+    // Keep progress messages out of the stdout of a command run after creation.
+    let diagnostics = io::stderr().as_fd().try_clone_to_owned()?;
     let status = Command::new("distrobox")
         .args(["assemble", "create", "--file"])
         .arg(manifest)
         .args(["--name", name])
+        .stdout(Stdio::from(diagnostics))
         .status()?;
     if !status.success() {
         return Err(io::Error::other("distrobox assemble create failed"));
@@ -137,8 +141,8 @@ pub fn workspace_user(name: &str, directory: &Path) -> io::Result<String> {
     Ok(user.to_owned())
 }
 
-pub fn detect_engine() -> io::Result<&'static str> {
-    // Let Distrobox resolve its config files and environment before invoking an engine.
+pub fn selected_engine() -> io::Result<&'static str> {
+    // Let Distrobox resolve its config files and environment.
     let command = capture(
         Command::new("distrobox").env("DBX_VERBOSE", "false").args([
             "create",
@@ -151,10 +155,23 @@ pub fn detect_engine() -> io::Result<&'static str> {
         ]),
         "distrobox engine detection",
     )?;
-    let mut words = command.split_whitespace();
-    match (words.next(), words.next()) {
-        (Some("podman"), Some("create")) => Ok("podman"),
-        (Some("docker"), Some("create")) => Ok("docker"),
+    let words = command.lines().next().unwrap_or("").split_whitespace();
+    let engine = words
+        .clone()
+        .zip(words.skip(1))
+        .find_map(|(engine, subcommand)| (subcommand == "create").then_some(engine));
+    match engine {
+        Some("podman") => Ok("podman"),
+        Some("podman-launcher") => Ok("podman-launcher"),
+        Some("docker") => Ok("docker"),
+        Some("lilipod") => Ok("lilipod"),
+        _ => Err(io::Error::other("could not identify the Distrobox engine")),
+    }
+}
+
+pub fn detect_engine() -> io::Result<&'static str> {
+    match selected_engine()? {
+        engine @ ("podman" | "docker") => Ok(engine),
         _ => Err(io::Error::other(
             "this command requires Distrobox with Podman or Docker",
         )),
@@ -189,14 +206,36 @@ pub fn validate(manifest: &Path, name: &str) -> io::Result<()> {
             "distrobox.ini needs a [{name}] section with a nonempty image value"
         )));
     }
-    let status = Command::new("distrobox")
-        .args(["assemble", "create", "--dry-run", "--file"])
-        .arg(manifest)
-        .args(["--name", name])
-        .stdout(Stdio::null())
-        .status()?;
-    if !status.success() {
-        return Err(io::Error::other("distrobox.ini validation failed"));
+    let plan = capture(
+        Command::new("distrobox")
+            .args(["assemble", "create", "--dry-run", "--file"])
+            .arg(manifest)
+            .args(["--name", name]),
+        "distrobox.ini validation",
+    )?;
+    validate_create_plan(&plan)
+}
+
+fn validate_create_plan(plan: &str) -> io::Result<()> {
+    // Distrobox prints the image argument immediately after its entrypoint.
+    let lines = plan.lines().map(str::trim);
+    let mut images = lines
+        .clone()
+        .zip(lines.skip(1))
+        .filter_map(|(line, image)| (line == "--entrypoint /usr/bin/entrypoint").then_some(image));
+    let Some(image) = images.next() else {
+        return Err(io::Error::other(
+            "distrobox did not plan to create the project container",
+        ));
+    };
+    if images.next().is_some()
+        || image.is_empty()
+        || image.contains('¤')
+        || image.contains(char::is_whitespace)
+    {
+        return Err(io::Error::other(
+            "distrobox.ini must resolve to one container with a single image",
+        ));
     }
     Ok(())
 }
