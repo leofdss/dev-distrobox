@@ -3,7 +3,7 @@
 Dev Distrobox aims to give each project a development environment based on Distrobox.
 The Rust CLI will run from the terminal. VS Code is optional for end users.
 
-The initial binary supports `--help` and `--version`.
+The CLI supports `box`, `box -- <command>`, `--help` and `--version`.
 
 ## Develop
 
@@ -19,7 +19,16 @@ cargo run --locked --offline -- --version
 ```
 
 The development container mounts the repo at `/workspace`. Use the Linux host for
-future Distrobox integration tests.
+real Distrobox integration tests. Run the simulated project container checks separately:
+
+```bash
+timeout 600 ./scripts/check-project-container.sh </dev/null
+```
+
+This Bash script builds offline, uses an isolated temporary HOME and fake Distrobox,
+and checks creation, reuse, conflicts, validation, failed or interrupted creation
+and retry, and argument, stream and exit status forwarding. It needs no container
+engine and does not replace real host integration checks.
 
 ## Build and install
 
@@ -51,12 +60,17 @@ Develop on a branch and release from `main`. Push a version tag that matches
 and enter that tag. The workflow builds the tagged source and publishes the three
 binaries. The build script works without GitHub.
 
-## Planned CLI
+## CLI
 
 | Command | Behavior |
 | --- | --- |
 | `box` | Enter the project's container. Create it from `distrobox.ini` when needed. |
 | `box -- <command>` | Run a command inside the project's container. |
+
+Lifecycle, snapshot and VS Code commands are planned:
+
+| Command | Behavior |
+| --- | --- |
 | `box rebuild` | Recreate the container. |
 | `box stop` | Stop the container. |
 | `box rm` | Stop and remove the container. |
@@ -69,3 +83,29 @@ Use the current directory name for the container name. Report a conflict when
 the same name is in use by a different directory. Store user configuration in
 `~/.config/devdistrobox`. Distrobox is the only required external program for
 the core CLI. The optional `box code` command requires VS Code.
+
+## Project manifest
+
+Run `box` from the project directory. To create its container, add a
+`distrobox.ini` file there. The section name must match the directory name,
+and that section must define a nonempty `image` value. For a directory named
+`my-project`, use:
+
+```ini
+[my-project]
+image=docker.io/library/ubuntu:24.04
+```
+
+The directory name must start with an ASCII letter or digit and contain only
+ASCII letters, digits, underscores, dots or hyphens. The CLI checks the matching
+section and image, then asks Distrobox Assemble to validate the configuration
+with a dry run before recording ownership or creating the container.
+Distrobox Assemble interprets the remaining options. An existing project
+container can be entered without a manifest.
+
+On the tested Linux host (Distrobox 1.8.2.5 with Podman), command arguments
+with spaces and empty arguments work. A non-UTF-8 argument byte (`ff`) became
+the UTF-8 replacement character when passed through Podman, including with
+direct `podman exec` and `distrobox enter`. The CLI passes arguments unchanged
+to Distrobox, but this host setup cannot preserve arbitrary argument bytes.
+Binary standard input is preserved.

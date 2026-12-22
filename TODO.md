@@ -18,16 +18,16 @@ Follow [AGENTS.md](AGENTS.md) for tests and validation.
 
 ## 2. Create and enter the project container — `feat/project-container`
 
-- [ ] Define how the CLI reads `distrobox.ini` from the current directory and
+- [x] Define how the CLI reads `distrobox.ini` from the current directory and
   report missing or invalid configuration before creating a container.
-- [ ] Derive the container name from the directory name. Record the project
+- [x] Derive the container name from the directory name. Record the project
   directory for that name under `~/.config/devdistrobox` and report conflicts
   when a different directory already uses the name.
-- [ ] Implement `box` to create the container when needed and enter it with
+- [x] Implement `box` to create the container when needed and enter it with
   Distrobox. Keep the project mapping consistent after a failed creation or retry.
-- [ ] Implement `box -- <command>` using the same lookup and creation flow.
+- [x] Implement `box -- <command>` using the same lookup and creation flow.
   Forward arguments, streams and the command's exit status.
-- [ ] Test name conflicts, failed creation, retry, argument forwarding and exit
+- [x] Test name conflicts, failed creation, retry, argument forwarding and exit
   status. Verify creation and entry on the Linux host.
 
 ## 3. Manage the container lifecycle — `feat/container-lifecycle`
