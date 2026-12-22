@@ -1,4 +1,5 @@
 use std::{
+    ffi::OsString,
     io::{self, Write},
     path::Path,
     process::{Command, ExitStatus, Stdio},
@@ -110,12 +111,75 @@ pub fn assemble_snapshot(
 }
 
 pub fn enter(name: &str, command: Option<&[std::ffi::OsString]>) -> io::Result<ExitStatus> {
+    enter_command(name, command).status()
+}
+
+pub fn workspace_user(name: &str, directory: &Path) -> io::Result<String> {
+    let command = [
+        OsString::from("sh"),
+        OsString::from("-c"),
+        OsString::from(
+            "test \"$(id -u)\" -ne 0 && test -d \"$1\" && test -w \"$1\" && test -x \"$1\" && id -un",
+        ),
+        OsString::from("devdistrobox"),
+        directory.as_os_str().to_owned(),
+    ];
+    let output = capture(
+        &mut enter_command(name, Some(&command)),
+        "Distrobox check for a non-root user with write access to the project",
+    )?;
+    let user = output.trim();
+    if user.is_empty() || user.chars().any(char::is_whitespace) || user == "root" {
+        return Err(io::Error::other(
+            "Distrobox returned an invalid workspace user",
+        ));
+    }
+    Ok(user.to_owned())
+}
+
+pub fn detect_engine() -> io::Result<&'static str> {
+    // Let Distrobox resolve its config files and environment before invoking an engine.
+    let command = capture(
+        Command::new("distrobox").env("DBX_VERBOSE", "false").args([
+            "create",
+            "--dry-run",
+            "--yes",
+            "--name",
+            "devdistrobox-engine-probe",
+            "--image",
+            "localhost/devdistrobox-engine-probe",
+        ]),
+        "distrobox engine detection",
+    )?;
+    let mut words = command.split_whitespace();
+    match (words.next(), words.next()) {
+        (Some("podman"), Some("create")) => Ok("podman"),
+        (Some("docker"), Some("create")) => Ok("docker"),
+        _ => Err(io::Error::other(
+            "this command requires Distrobox with Podman or Docker",
+        )),
+    }
+}
+
+pub fn capture(command: &mut Command, operation: &str) -> io::Result<String> {
+    let output = command
+        .stdin(Stdio::null())
+        .stderr(Stdio::inherit())
+        .output()?;
+    if !output.status.success() {
+        return Err(io::Error::other(format!("{operation} failed")));
+    }
+    String::from_utf8(output.stdout)
+        .map_err(|_| io::Error::other(format!("{operation} returned invalid UTF-8")))
+}
+
+fn enter_command(name: &str, command: Option<&[OsString]>) -> Command {
     let mut process = Command::new("distrobox");
     process.args(["enter", "--name", name]);
     if let Some(command) = command {
         process.arg("--").args(command);
     }
-    process.status()
+    process
 }
 
 pub fn validate(manifest: &Path, name: &str) -> io::Result<()> {

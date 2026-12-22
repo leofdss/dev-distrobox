@@ -2,6 +2,7 @@ mod distrobox;
 mod manifest;
 mod project;
 mod snapshot;
+mod vscode;
 
 use std::{
     env,
@@ -20,6 +21,7 @@ enum Operation<'a> {
     Snapshot,
     SnapshotList,
     Rollback(&'a OsStr),
+    Code,
 }
 
 fn main() -> ExitCode {
@@ -36,7 +38,7 @@ fn main() -> ExitCode {
     if args.len() == 1 {
         if args[0] == "--help" || args[0] == "-h" {
             println!(
-                "Usage: devdistrobox [stop | rm | rebuild | snapshot [list] | rollback <key> | -- <command> | --help | --version]\n\nEnter the current project's container, creating it from distrobox.ini when needed."
+                "Usage: devdistrobox [stop | rm | rebuild | snapshot [list] | rollback <key> | code | -- <command> | --help | --version]\n\nEnter the current project's container, creating it from distrobox.ini when needed."
             );
             return ExitCode::SUCCESS;
         }
@@ -60,7 +62,13 @@ fn run(operation: Operation<'_>) -> io::Result<ExitCode> {
     let home = env::var_os("HOME")
         .filter(|value| !value.is_empty())
         .ok_or_else(|| io::Error::other("HOME is required for project ownership records"))?;
-    let guard = project.lock(&PathBuf::from(home).join(".config/devdistrobox"))?;
+    let config = PathBuf::from(home).join(".config/devdistrobox");
+    let editor = if operation == Operation::Code {
+        Some(vscode::Editor::find()?)
+    } else {
+        None
+    };
+    let guard = project.lock(&config)?;
     let state = distrobox::state(project.name())?;
     let exists = state.is_some();
     if let Operation::Rollback(key) = operation {
@@ -75,6 +83,11 @@ fn run(operation: Operation<'_>) -> io::Result<ExitCode> {
         }
         guard.claim(true)?;
         println!("{}", snapshot::save(&project)?);
+        return Ok(ExitCode::SUCCESS);
+    }
+    if let Some(editor) = editor {
+        prepare_container(&project, &guard, exists)?;
+        editor.open(&project, &config)?;
         return Ok(ExitCode::SUCCESS);
     }
     let Operation::Enter(command) = operation else {
@@ -109,17 +122,7 @@ fn run(operation: Operation<'_>) -> io::Result<ExitCode> {
         }
         return Ok(ExitCode::SUCCESS);
     };
-    if exists {
-        guard.claim(true)?;
-    } else {
-        let manifest = manifest::ProjectManifest::find(project.directory()).map_err(|error| {
-            io::Error::other(format!("invalid project configuration: {error:?}"))
-        })?;
-        env::set_current_dir(manifest.project_dir())?;
-        distrobox::validate(manifest.file(), manifest.name())?;
-        guard.claim(false)?;
-        distrobox::assemble(manifest.file(), manifest.name())?;
-    }
+    prepare_container(&project, &guard, exists)?;
     drop(guard);
     let status = distrobox::enter(project.name(), command)?;
     Ok(ExitCode::from(
@@ -128,6 +131,22 @@ fn run(operation: Operation<'_>) -> io::Result<ExitCode> {
             .and_then(|code| u8::try_from(code).ok())
             .unwrap_or(1),
     ))
+}
+
+fn prepare_container(
+    project: &project::Project,
+    guard: &project::OwnershipGuard,
+    exists: bool,
+) -> io::Result<()> {
+    if exists {
+        return guard.claim(true);
+    }
+    let manifest = manifest::ProjectManifest::find(project.directory())
+        .map_err(|error| io::Error::other(format!("invalid project configuration: {error:?}")))?;
+    env::set_current_dir(manifest.project_dir())?;
+    distrobox::validate(manifest.file(), manifest.name())?;
+    guard.claim(false)?;
+    distrobox::assemble(manifest.file(), manifest.name())
 }
 
 fn rollback(
@@ -177,6 +196,7 @@ fn parse_operation(args: &[OsString]) -> Option<Operation<'_>> {
             Some(Operation::SnapshotList)
         }
         [arg, key] if arg == "rollback" => Some(Operation::Rollback(key)),
+        [arg] if arg == "code" => Some(Operation::Code),
         _ => None,
     }
 }

@@ -1,12 +1,8 @@
-use crate::project::Project;
-use std::{
-    ffi::OsStr,
-    fmt::Write,
-    io,
-    os::unix::ffi::OsStrExt,
-    path::Path,
-    process::{Command, Stdio},
+use crate::{
+    distrobox::{capture, detect_engine},
+    project::Project,
 };
+use std::{ffi::OsStr, fmt::Write, io, os::unix::ffi::OsStrExt, path::Path, process::Command};
 
 const PROJECT_LABEL: &str = "io.devdistrobox.snapshot.project";
 
@@ -105,42 +101,6 @@ pub fn list(project: &Project) -> io::Result<Vec<String>> {
     keys.sort_unstable();
     keys.dedup();
     Ok(keys)
-}
-
-fn detect_engine() -> io::Result<&'static str> {
-    // Let Distrobox resolve its config files and environment before invoking an engine.
-    let command = capture(
-        Command::new("distrobox").env("DBX_VERBOSE", "false").args([
-            "create",
-            "--dry-run",
-            "--yes",
-            "--name",
-            "devdistrobox-engine-probe",
-            "--image",
-            "localhost/devdistrobox-engine-probe",
-        ]),
-        "distrobox engine detection",
-    )?;
-    let mut words = command.split_whitespace();
-    match (words.next(), words.next()) {
-        (Some("podman"), Some("create")) => Ok("podman"),
-        (Some("docker"), Some("create")) => Ok("docker"),
-        _ => Err(io::Error::other(
-            "snapshots require Distrobox with Podman or Docker",
-        )),
-    }
-}
-
-fn capture(command: &mut Command, operation: &str) -> io::Result<String> {
-    let output = command
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!("{operation} failed")));
-    }
-    String::from_utf8(output.stdout)
-        .map_err(|_| io::Error::other(format!("{operation} returned invalid UTF-8")))
 }
 
 fn project_label(directory: &Path) -> String {

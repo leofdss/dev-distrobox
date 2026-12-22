@@ -4,7 +4,7 @@ Dev Distrobox aims to give each project a development environment based on Distr
 The Rust CLI will run from the terminal. VS Code is optional for end users.
 
 The CLI supports `box`, `box -- <command>`, `box stop`, `box rm`, `box rebuild`,
-`box snapshot`, `box snapshot list`, `box rollback <key>`, `--help` and `--version`.
+`box snapshot`, `box snapshot list`, `box rollback <key>`, `box code`, `--help` and `--version`.
 
 ## Develop
 
@@ -28,7 +28,8 @@ timeout 600 ./scripts/check-project-container.sh </dev/null
 
 This Bash script builds offline, uses an isolated temporary HOME and fake Distrobox,
 and checks creation, reuse, conflicts, validation, failed or interrupted creation
-and retry, argument, stream and exit status forwarding, snapshot isolation and rollback.
+and retry, argument, stream and exit status forwarding, snapshot isolation,
+rollback and VS Code launcher selection.
 It needs no container engine and does not replace real host integration checks.
 
 ## Build and install
@@ -73,12 +74,7 @@ binaries. The build script works without GitHub.
 | `box snapshot` | Save the project container as a local image and print its snapshot key. |
 | `box snapshot list` | Print one local snapshot key per line for the current project. |
 | `box rollback <key>` | Recreate the project container from a local snapshot. |
-
-The VS Code command is planned:
-
-| Command | Behavior |
-| --- | --- |
-| `box code` | Prepare the container, set up VS Code Remote Development and open the project as a non-root user. Try Flatpak when the host has no `code` command. |
+| `box code` | Open the project in VS Code using the project container. |
 
 Use the current directory name for the container name. Report a conflict when
 the same name is in use by a different directory. Store user configuration in
@@ -145,3 +141,17 @@ other container settings, with the local snapshot as the image source. A
 missing container can also be restored. Rollback replaces the container
 writable layer and preserves mounted data. If recreation fails, fix the
 reported error and retry with the same key.
+
+## VS Code
+
+Run `box code` from the project directory on the Linux host. It uses the
+same container as `box`, checks that the project directory is writable by
+the Distrobox non-root user, and opens that directory with Dev Containers.
+It uses the host `code` command when available and tries Flatpak
+(`com.visualstudio.code`) otherwise.
+
+Dev Distrobox uses a separate VS Code data directory under
+`~/.config/devdistrobox/vscode` for each editor and engine. On first use
+it sets the engine and the attached container's remote user, and installs the
+Dev Containers extension if needed. Subsequent launches reuse the editor's
+saved settings and connection configuration.

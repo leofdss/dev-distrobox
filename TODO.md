@@ -50,9 +50,9 @@ Follow [AGENTS.md](AGENTS.md) for tests and validation.
 
 ## 5. Open VS Code in the project container — `feat/vscode-remote`
 
-- [ ] Reuse the container setup from `box` and resolve VS Code on the host.
+- [x] Reuse the container setup from `box` and resolve VS Code on the host.
   Try the Flatpak version when the `code` command is unavailable.
-- [ ] Set up the Remote Development extensions and open the project inside the
+- [x] Set up the Remote Development extensions and open the project inside the
   container as a non-root user.
 - [ ] Test host command selection and error handling. Verify that VS Code opens
   the correct project and can edit files as the container user.

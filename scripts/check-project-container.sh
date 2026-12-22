@@ -301,4 +301,80 @@ rm "$FAKE_STATE/fail"
 [[ $(cat "$FAKE_STATE/snapshots.image") == "sha256:$key" ]] || fail 'rollback used the wrong image'
 cmp "$work/original.ini" distrobox.ini || fail 'rollback changed project manifest'
 cmp "$work/entries-before" "$FAKE_STATE/entries" || fail 'rollback entered container'
+
+cat > "$work/bin/code" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+if [[ "$1" == --version ]]; then
+  [[ ! -e "$FAKE_STATE/code-version-failed" ]]
+  exit
+fi
+[[ "$1" == --user-data-dir && -d "$2/User" ]]
+shift 2
+case "$1" in
+  --list-extensions)
+    if [[ -f "$FAKE_STATE/code-extension" ]]; then cat "$FAKE_STATE/code-extension"; fi ;;
+  --install-extension)
+    [[ "$2" == ms-vscode-remote.remote-containers ]]
+    printf '%s\n' "$2" > "$FAKE_STATE/code-extension" ;;
+  --folder-uri)
+    [[ ! -e "$FAKE_STATE/code-launch-failed" ]]
+    printf '%s\n' "$2" >> "$FAKE_STATE/code-folders" ;;
+  *) exit 9 ;;
+esac
+FAKE
+chmod +x "$work/bin/code"
+project 'path with spaces/with-code'
+"$binary" code
+[[ -f "$FAKE_STATE/with-code.container" ]] || fail 'code did not create the project box'
+[[ -s "$FAKE_STATE/code-extension" ]] || fail 'missing Dev Containers extension'
+[[ $(cat "$FAKE_STATE/code-folders") == vscode-remote://attached-container+*'/path%20with%20spaces/with-code' ]] || fail 'incorrect remote folder URI'
+profile="$HOME/.config/devdistrobox/vscode/native-podman"
+named="$profile/User/globalStorage/ms-vscode-remote.remote-containers/nameConfigs/with-code.json"
+grep -Fq "\"remoteUser\": \"$(id -un)\"" "$named" || fail 'wrong VS Code remote user'
+printf '{"remoteUser":"%s","forwardPorts":[8080]}\n' "$(id -un)" > "$named"
+rm distrobox.ini
+before=$(mutations)
+"$binary" code
+[[ $(mutations) == "$before" ]] || fail 'code did not reuse container'
+grep -Fq '"forwardPorts":[8080]' "$named" || fail 'code overwrote an existing connection setting'
+project other/with-code
+refuse_command code
+[[ $(wc -l < "$FAKE_STATE/code-folders") == 2 ]] || fail 'code accepted a foreign container'
+cd "$work/path with spaces/with-code"
+touch "$FAKE_STATE/code-launch-failed"
+refuse_command code
+rm "$FAKE_STATE/code-launch-failed"
+grep -q 'opening the project in VS Code failed' "$work/err" || fail 'missing VS Code launch error'
+touch "$FAKE_STATE/code-version-failed"
+refuse_command code
+rm "$FAKE_STATE/code-version-failed"
+grep -q 'code --version failed' "$work/err" || fail 'broken native VS Code was ignored'
+
+# Restrict PATH so Flatpak is the only editor candidate, even on a host with code.
+mkdir "$work/flatpak-bin"
+for executable in bash cat id sh; do
+  ln -s "$(command -v "$executable")" "$work/flatpak-bin/$executable"
+done
+ln -s "$work/bin/distrobox" "$work/flatpak-bin/distrobox"
+cp "$work/bin/code" "$FAKE_STATE/flatpak-code"
+cat > "$work/flatpak-bin/flatpak" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+[[ "$2" == com.visualstudio.code ]]
+case "$1" in
+  info) [[ ! -e "$FAKE_STATE/flatpak-missing" ]] ;;
+  run) shift 2; exec "$FAKE_STATE/flatpak-code" "$@" ;;
+  *) exit 9 ;;
+esac
+FAKE
+chmod +x "$work/flatpak-bin/flatpak"
+PATH="$work/flatpak-bin" "$binary" code
+wrapper="$HOME/.config/devdistrobox/vscode/flatpak-podman/container-engine"
+[[ -x "$wrapper" ]] || fail 'missing Flatpak engine wrapper'
+grep -Fq 'flatpak-spawn --host podman' "$wrapper" || fail 'wrong Flatpak engine'
+[[ $(wc -l < "$FAKE_STATE/code-folders") == 3 ]] || fail 'Flatpak did not open project'
+touch "$FAKE_STATE/flatpak-missing"
+PATH="$work/flatpak-bin" refuse_command code
+grep -q 'VS Code is unavailable' "$work/err" || fail 'missing editor diagnostic'
 printf 'Simulated project container checks passed.\n'
