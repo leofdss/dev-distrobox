@@ -166,22 +166,35 @@ such as `box` and `box -- <command>` use Distrobox directly.
 
 ## Project architecture
 
+The CLI follows a NestJS-inspired layout using native Rust modules. Each
+feature folder exposes its API through `mod.rs`, much like an `index.ts` file.
+`main.rs` passes arguments to `cli`. Its `command.rs` parses project operations
+and `controller.rs` dispatches them and reports results.
+
+For example, `box rollback <key>` calls `snapshots::rollback` in
+`snapshots/service.rs`. The service uses `repository.rs` to find the image,
+`manifest.rs` to prepare the configuration and `containers` to recreate the
+container. `process.rs` handles shared command output capture.
+
 ```mermaid
 flowchart TD
     user["Terminal in the project directory"] --> cli
 
     subgraph app["Dev Distrobox"]
-        cli["main.rs<br/>Parse and dispatch box commands"]
+        cli["cli/controller.rs<br/>Dispatch box commands"]
         project["project.rs<br/>Project path and container name"]
-        manifest["manifest.rs<br/>Load distrobox.ini"]
-        lifecycle["distrobox.rs<br/>Validate, create, enter, stop and remove"]
-        snapshots["snapshot.rs<br/>Save, list and verify snapshot images"]
-        editor["vscode.rs<br/>Configure and launch the editor"]
+        manifest["snapshots/manifest.rs<br/>Prepare rollback manifest"]
+        lifecycle["containers/distrobox.rs<br/>Validate, create, enter, stop and remove"]
+        snapshots["snapshots/repository.rs<br/>Save, list and verify snapshot images"]
+        editor["vscode/editor.rs<br/>Configure and launch the editor"]
 
         cli --> project
-        cli --> manifest
+        rollback["snapshots/service.rs<br/>Rollback"] --> manifest
+        cli --> rollback
+        rollback --> snapshots
+        rollback --> lifecycle
         cli --> lifecycle
-        cli -->|snapshot or rollback| snapshots
+        cli -->|snapshot| snapshots
         cli -->|box code| editor
     end
 
