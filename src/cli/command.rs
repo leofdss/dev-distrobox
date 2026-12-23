@@ -4,11 +4,13 @@ use std::ffi::{OsStr, OsString};
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Operation<'a> {
     Enter(Option<&'a [OsString]>),
+    Status,
     Stop,
     Remove,
-    Rebuild,
+    Rebuild { dry_run: bool },
     Snapshot,
     SnapshotList,
+    SnapshotRemove(&'a OsStr),
     Rollback(&'a OsStr),
     Code(Option<Editor>),
 }
@@ -17,12 +19,19 @@ pub(super) fn parse_operation(args: &[OsString]) -> Option<Operation<'_>> {
     match args {
         [] => Some(Operation::Enter(None)),
         [separator, _, ..] if separator == "--" => Some(Operation::Enter(Some(&args[1..]))),
+        [arg] if arg == "status" => Some(Operation::Status),
         [arg] if arg == "stop" => Some(Operation::Stop),
         [arg] if arg == "rm" => Some(Operation::Remove),
-        [arg] if arg == "rebuild" => Some(Operation::Rebuild),
+        [arg] if arg == "rebuild" => Some(Operation::Rebuild { dry_run: false }),
+        [arg, option] if arg == "rebuild" && option == "--dry-run" => {
+            Some(Operation::Rebuild { dry_run: true })
+        }
         [arg] if arg == "snapshot" => Some(Operation::Snapshot),
         [arg, subcommand] if arg == "snapshot" && subcommand == "list" => {
             Some(Operation::SnapshotList)
+        }
+        [arg, subcommand, key] if arg == "snapshot" && subcommand == "rm" => {
+            Some(Operation::SnapshotRemove(key))
         }
         [arg, key] if arg == "rollback" => Some(Operation::Rollback(key)),
         [arg] if arg == "code" => Some(Operation::Code(None)),

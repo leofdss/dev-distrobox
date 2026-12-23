@@ -10,11 +10,13 @@ Run from the project directory. The devdistrobox executable accepts the same com
 Commands:
   box                        Enter the project container, creating it from distrobox.ini if needed.
   box -- <command> [args...]  Run a command in the project container.
+  box status                 Print the container name, engine, and status.
   box stop                   Stop the project container.
   box rm                     Remove the project container.
-  box rebuild                Recreate the project container from distrobox.ini.
+  box rebuild [--dry-run]    Recreate the project container or preview its creation plan.
   box snapshot               Save the project container as a local image and print its key.
   box snapshot list          List the project snapshot keys.
+  box snapshot rm <key>      Remove a local snapshot of the current project.
   box rollback <key>         Recreate the project container from the specified snapshot.
   box code [--native|--flatpak]
                              Open the project in VS Code using the project container.
@@ -51,9 +53,13 @@ fn dispatch(operation: Operation<'_>) -> io::Result<ExitCode> {
     let project = Project::from_directory(&env::current_dir()?)?;
     match operation {
         Operation::Enter(command) => containers::enter(&project, command),
+        Operation::Status => {
+            println!("{}", containers::status(project.name())?);
+            Ok(ExitCode::SUCCESS)
+        }
         Operation::Stop => containers::stop(project.name()),
         Operation::Remove => containers::remove(project.name()),
-        Operation::Rebuild => containers::rebuild(&project),
+        Operation::Rebuild { dry_run } => containers::rebuild(&project, dry_run),
         Operation::Snapshot => {
             println!("{}", snapshots::save(&project)?);
             Ok(ExitCode::SUCCESS)
@@ -62,6 +68,10 @@ fn dispatch(operation: Operation<'_>) -> io::Result<ExitCode> {
             for key in snapshots::list(&project)? {
                 println!("{key}");
             }
+            Ok(ExitCode::SUCCESS)
+        }
+        Operation::SnapshotRemove(key) => {
+            snapshots::remove(&project, key)?;
             Ok(ExitCode::SUCCESS)
         }
         Operation::Rollback(key) => snapshots::rollback(&project, key),
