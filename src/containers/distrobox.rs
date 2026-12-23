@@ -1,33 +1,17 @@
-use crate::process::capture;
+use crate::process::{capture, exit_code};
 use std::{
     ffi::OsString,
     io::{self, Write},
     os::fd::AsFd,
     path::Path,
-    process::{Command, ExitCode, ExitStatus, Stdio},
+    process::{Command, ExitCode, Stdio},
 };
-
-fn exit_code(status: ExitStatus) -> ExitCode {
-    ExitCode::from(
-        status
-            .code()
-            .and_then(|code| u8::try_from(code).ok())
-            .unwrap_or(1),
-    )
-}
 
 pub fn exists(name: &str) -> io::Result<bool> {
     Ok(state(name)?.is_some())
 }
 
-pub fn status(name: &str) -> io::Result<String> {
-    let engine = selected_engine()?;
-    let status = state(name)?;
-    let status = status.as_deref().unwrap_or("missing");
-    Ok(format!("{name}\t{engine}\t{status}"))
-}
-
-fn state(name: &str) -> io::Result<Option<String>> {
+pub(super) fn state(name: &str) -> io::Result<Option<String>> {
     let output = Command::new("distrobox")
         .args(["list", "--no-color"])
         .stderr(Stdio::inherit())
@@ -131,34 +115,7 @@ pub fn assemble_snapshot(
     Ok(())
 }
 
-pub fn enter(name: &str, command: Option<&[OsString]>) -> io::Result<ExitCode> {
-    enter_command(name, command).status().map(exit_code)
-}
-
-pub fn workspace_user(name: &str, directory: &Path) -> io::Result<String> {
-    let command = [
-        OsString::from("sh"),
-        OsString::from("-c"),
-        OsString::from(
-            "test \"$(id -u)\" -ne 0 && test -d \"$1\" && test -w \"$1\" && test -x \"$1\" && id -un",
-        ),
-        OsString::from("devdistrobox"),
-        directory.as_os_str().to_owned(),
-    ];
-    let output = capture(
-        &mut enter_command(name, Some(&command)),
-        "Distrobox check for a non-root user with write access to the project",
-    )?;
-    let user = output.trim();
-    if user.is_empty() || user.chars().any(char::is_whitespace) || user == "root" {
-        return Err(io::Error::other(
-            "Distrobox returned an invalid workspace user",
-        ));
-    }
-    Ok(user.to_owned())
-}
-
-fn selected_engine() -> io::Result<&'static str> {
+pub(super) fn selected_engine() -> io::Result<&'static str> {
     // Let Distrobox resolve its config files and environment.
     let command = capture(
         Command::new("distrobox").env("DBX_VERBOSE", "false").args([
@@ -195,7 +152,7 @@ pub fn detect_engine() -> io::Result<&'static str> {
     }
 }
 
-fn enter_command(name: &str, command: Option<&[OsString]>) -> Command {
+pub(super) fn enter_command(name: &str, command: Option<&[OsString]>) -> Command {
     let mut process = Command::new("distrobox");
     process.args(["enter", "--name", name]);
     if let Some(command) = command {

@@ -1,30 +1,39 @@
-use crate::vscode::Editor;
+use crate::{containers::Backend, vscode::Editor};
 use std::ffi::{OsStr, OsString};
 
 #[derive(Debug, PartialEq, Eq)]
 pub(super) enum Operation<'a> {
     Enter(Option<&'a [OsString]>),
+    Init,
     Status,
     Stop,
     Remove,
-    Rebuild {
-        dry_run: bool,
-    },
+    Rebuild { dry_run: bool },
     Snapshot,
     SnapshotList,
     SnapshotRemove(&'a OsStr),
     Rollback(&'a OsStr),
     Code(Option<Editor>),
-    Edit {
-        editor: &'a OsStr,
-        args: &'a [OsString],
-    },
+}
+
+pub(super) fn parse_backend(args: &[OsString]) -> Option<(Option<Backend>, &[OsString])> {
+    match args {
+        [flag, backend, rest @ ..] if flag == "--backend" => {
+            Some((Some(Backend::from_name(backend.to_str()?)?), rest))
+        }
+        [init, flag, backend] if init == "init" && flag == "--backend" => {
+            Some((Some(Backend::from_name(backend.to_str()?)?), &args[..1]))
+        }
+        [flag] if flag == "--backend" => None,
+        _ => Some((None, args)),
+    }
 }
 
 pub(super) fn parse_operation(args: &[OsString]) -> Option<Operation<'_>> {
     match args {
         [] => Some(Operation::Enter(None)),
         [separator, _, ..] if separator == "--" => Some(Operation::Enter(Some(&args[1..]))),
+        [arg] if arg == "init" => Some(Operation::Init),
         [arg] if arg == "status" => Some(Operation::Status),
         [arg] if arg == "stop" => Some(Operation::Stop),
         [arg] if arg == "rm" => Some(Operation::Remove),
@@ -47,14 +56,6 @@ pub(super) fn parse_operation(args: &[OsString]) -> Option<Operation<'_>> {
         [arg, option] if arg == "code" && option == "--flatpak" => {
             Some(Operation::Code(Some(Editor::Flatpak)))
         }
-        [arg, editor, files @ ..]
-            if arg == "edit" && matches!(editor.to_str(), Some("vim" | "nvim" | "nano")) =>
-        {
-            Some(Operation::Edit {
-                editor,
-                args: files,
-            })
-        }
         _ => None,
     }
 }
@@ -74,6 +75,45 @@ mod tests {
             parse_operation(&args),
             Some(Operation::Enter(Some(&args[1..])))
         );
+    }
+
+    #[test]
+    fn parses_toolbx_before_the_command() {
+        let args = ["--backend".into(), "toolbx".into(), "status".into()];
+        assert_eq!(
+            parse_backend(&args),
+            Some((Some(Backend::Toolbx), &args[2..]))
+        );
+    }
+
+    #[test]
+    fn parses_backend_after_init() {
+        let args = ["init".into(), "--backend".into(), "toolbx".into()];
+        assert_eq!(
+            parse_backend(&args),
+            Some((Some(Backend::Toolbx), &args[..1]))
+        );
+    }
+
+    #[test]
+    fn leaves_backend_options_in_forwarded_command() {
+        let args = [
+            "--".into(),
+            "echo".into(),
+            "--backend".into(),
+            "other".into(),
+        ];
+        assert_eq!(parse_backend(&args), Some((None, args.as_slice())));
+    }
+
+    #[test]
+    fn parses_init() {
+        assert_eq!(parse_operation(&["init".into()]), Some(Operation::Init));
+    }
+
+    #[test]
+    fn rejects_removed_edit_command() {
+        assert_eq!(parse_operation(&["edit".into(), "vim".into()]), None);
     }
 
     #[test]

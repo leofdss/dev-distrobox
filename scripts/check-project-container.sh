@@ -104,7 +104,7 @@ reject() {
   if "$binary" > "$work/out" 2> "$work/err"; then fail 'expected refusal'; fi
 }
 help=$("$binary" --help)
-[[ "$help" == *'Usage: box [command]'* && "$help" == *'List the project snapshot keys.'* ]] || fail 'help command reference'
+[[ "$help" == *'Usage: box [--backend distrobox|toolbx] [command]'* && "$help" == *'List the project snapshot keys.'* ]] || fail 'help command reference'
 
 # A container created directly with Distrobox is accessible by name.
 project external
@@ -352,7 +352,7 @@ touch "$FAKE_STATE/fail"
 refuse_command rollback "$key"
 rm "$FAKE_STATE/fail"
 [[ ! -f "$FAKE_STATE/snapshots.container" ]] || fail 'failed rollback left original container'
-[[ $(cat "$work/err") == *"box rollback $key"* ]] || fail 'missing rollback recovery command'
+[[ $(cat "$work/err") == *"box --backend distrobox rollback $key"* ]] || fail 'missing rollback recovery command'
 "$binary" rollback "$key"
 [[ $(cat "$FAKE_STATE/snapshots.image") == "sha256:$key" ]] || fail 'rollback used the wrong image'
 cmp "$work/original.ini" distrobox.ini || fail 'rollback changed project manifest'
@@ -504,38 +504,106 @@ grep -Fq 'snapshot image is in use' "$work/err" || fail 'missing image-in-use di
 [[ ! -s "$work/out" && -z $("$binary" snapshot list) ]] || fail 'snapshot removal output or state'
 refuse_command snapshot rm "$key"
 
-# Terminal editors use the same container streams and argument passing as box --.
-project terminal-editors
-editor_bin="$work/flatpak-bin"
-cat > "$editor_bin/terminal-editor" <<'FAKE'
+# Init works with no backend on PATH and preserves an existing manifest.
+mkdir "$work/init" "$work/empty-bin"
+cd "$work/init"
+PATH="$work/empty-bin" "$binary" init --backend distrobox
+cmp distrobox.ini <(printf '# devdistrobox backend: distrobox\n[init]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu24.04\n')
+if PATH="$work/empty-bin" "$binary" init </dev/null 2> "$work/err"; then fail 'init overwrote a manifest'; fi
+cmp distrobox.ini <(printf '# devdistrobox backend: distrobox\n[init]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu24.04\n')
+
+status=0
+"$binary" edit vim > "$work/out" 2> "$work/err" || status=$?
+[[ $status == 2 ]] || fail 'removed edit command was accepted'
+
+# Use only controlled executables to exercise Toolbx selection and its lifecycle.
+mkdir "$work/toolbx-bin"
+for executable in bash cat grep rm sh; do
+  ln -s "$(command -v "$executable")" "$work/toolbx-bin/$executable"
+done
+ln -s "$work/bin/distrobox" "$work/toolbx-bin/distrobox"
+cat > "$work/toolbx-bin/toolbox" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
-printf '%s\0' "${0##*/}" "$@"
-cat
-exit 43
+case "$1" in
+  -y)
+    [[ "$2 $3 $4 $5" == "create --image localhost/ubuntu toolbx-project" ]]
+    printf 'Created\n' > "$FAKE_STATE/toolbx-status"
+    printf 'Created Toolbx container\n' ;;
+  run)
+    [[ "$2 $3 $4" == "--container toolbx-project --" ]]
+    printf 'Up\n' > "$FAKE_STATE/toolbx-status"
+    shift 4
+    exec "$@" ;;
+  *) exit 9 ;;
+esac
 FAKE
-chmod +x "$editor_bin/terminal-editor"
-for editor in vim nvim nano; do
-  ln -s terminal-editor "$editor_bin/$editor"
-  status=0
-  PATH="$editor_bin" "$binary" edit "$editor" 'file with spaces' '' < "$work/input" > "$work/out" 2> "$work/err" || status=$?
-  if [[ $status != 43 ]]; then
-    cat "$work/err" >&2
-    fail "$editor exit status was $status, expected 43"
-  fi
-  { printf '%s\0' "$editor" 'file with spaces' ''; cat "$work/input"; } > "$work/expected"
-  cmp "$work/expected" "$work/out" || fail "$editor did not receive arguments and stdin"
-done
-[[ -f "$FAKE_STATE/terminal-editors.container" ]] || fail 'edit did not create the project container'
-
-rm "$editor_bin/nvim"
+cat > "$work/toolbx-bin/podman" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  ps)
+    [[ "$2 $3 $4 $5 $6" == "--all --no-trunc --filter label=com.github.containers.toolbox=true --format" ]]
+    printf 'toolbx-project-other\tfake-other-id\tUp\n'
+    if [[ -f "$FAKE_STATE/toolbx-status" ]]; then
+      printf 'toolbx-project\tfake-id\t%s\n' "$(cat "$FAKE_STATE/toolbx-status")"
+    fi ;;
+  stop)
+    [[ "$2 $3" == "--ignore fake-id" ]]
+    printf 'Exited\n' > "$FAKE_STATE/toolbx-status" ;;
+  rm)
+    [[ "$2 $3 $4" == "--force --ignore fake-id" ]]
+    rm "$FAKE_STATE/toolbx-status" ;;
+  image)
+    [[ "$2 $3" == "exists localhost/ubuntu" && ! -e "$FAKE_STATE/toolbx-no-image" ]] ;;
+  *) exit 9 ;;
+esac
+FAKE
+chmod +x "$work/toolbx-bin/toolbox" "$work/toolbx-bin/podman"
+project toolbx-project
+printf '[toolbx-project]\nimage=localhost/ubuntu\n' > distrobox.ini
+PATH="$work/toolbx-bin" "$binary" rebuild --dry-run > "$work/out"
+grep -Fq 'podman create' "$work/out" || fail 'Distrobox did not take priority'
+PATH="$work/toolbx-bin" "$binary" --backend toolbx rebuild --dry-run > "$work/out"
+cmp "$work/out" <(printf 'toolbox -y create --image localhost/ubuntu toolbx-project\n')
+[[ ! -e "$FAKE_STATE/toolbx-status" ]] || fail 'Toolbx dry run created a container'
+mkdir "$work/selected"
+(
+  cd "$work/selected"
+  "$binary" init --backend toolbx
+  cmp distrobox.ini <(printf '# devdistrobox backend: toolbx\n[selected]\nimage=quay.io/toolbx/ubuntu-toolbox:24.04\n')
+  PATH="$work/toolbx-bin" "$binary" rebuild --dry-run > "$work/out"
+  grep -Fq 'toolbox -y create --image quay.io/toolbx/' "$work/out" || fail 'saved Toolbx selection was ignored'
+  PATH="$work/toolbx-bin" "$binary" --backend distrobox rebuild --dry-run > "$work/out"
+  grep -Fq 'podman create' "$work/out" || fail 'explicit selection did not override the manifest'
+)
+rm "$work/toolbx-bin/distrobox"
+mkdir "$work/silverblue"
+(
+  cd "$work/silverblue"
+  if PATH="$work/toolbx-bin" "$binary" init </dev/null 2> "$work/err"; then fail 'init accepted end of input'; fi
+  [[ ! -e distrobox.ini ]] || fail 'cancelled init wrote a manifest'
+  printf 'invalid\n\n' | PATH="$work/toolbx-bin" "$binary" init 2> "$work/err"
+  grep -Fq 'Enter distrobox or toolbx.' "$work/err" || fail 'init did not repeat an invalid prompt'
+  grep -Fq '[toolbx]' "$work/err" || fail 'init did not suggest Toolbx on a Toolbx-only host'
+  cmp distrobox.ini <(printf '# devdistrobox backend: toolbx\n[silverblue]\nimage=quay.io/toolbx/ubuntu-toolbox:24.04\n')
+)
 status=0
-PATH="$editor_bin" "$binary" edit nvim > "$work/out" 2> "$work/err" || status=$?
-[[ $status == 127 && ! -s "$work/out" ]] || fail 'missing terminal editor exit status or output'
-grep -Fq 'nvim is unavailable in the project container' "$work/err" || fail 'missing terminal editor diagnostic'
+PATH="$work/toolbx-bin" "$binary" -- sh -c 'printf "%s\n" "$1"; exit 43' sh 'two words' > "$work/out" 2> "$work/err" || status=$?
+[[ $status == 43 ]] || fail 'Toolbx did not forward the exit status'
+cmp "$work/out" <(printf 'two words\n') || fail 'Toolbx did not forward the argument or stdout'
+PATH="$work/toolbx-bin" "$binary" --backend toolbx stop
+[[ $(cat "$FAKE_STATE/toolbx-status") == Exited ]] || fail 'Toolbx stop did not target the container'
+mv distrobox.ini saved.ini
+PATH="$work/toolbx-bin" "$binary" -- /bin/true
+mv saved.ini distrobox.ini
+touch "$FAKE_STATE/toolbx-no-image"
+if PATH="$work/toolbx-bin" "$binary" rebuild 2> "$work/err"; then fail 'rebuild accepted a missing local image'; fi
+[[ $(cat "$FAKE_STATE/toolbx-status") == Up ]] || fail 'rebuild removed the container with no image available'
+rm "$FAKE_STATE/toolbx-no-image"
+PATH="$work/toolbx-bin" "$binary" rebuild
+[[ $(cat "$FAKE_STATE/toolbx-status") == Created ]] || fail 'Toolbx rebuild did not replace the container'
+PATH="$work/toolbx-bin" "$binary" rm
+[[ $(PATH="$work/toolbx-bin" "$binary" status) == $'toolbx-project\tpodman\tmissing' ]] || fail 'Toolbx status matched an unrelated container'
 
-project unknown-editor
-status=0
-"$binary" edit unknown > "$work/out" 2> "$work/err" || status=$?
-[[ $status == 2 && ! -e "$FAKE_STATE/unknown-editor.container" ]] || fail 'unknown editor did not return a usage error before creating a container'
 printf 'Simulated project container checks passed.\n'

@@ -1,4 +1,4 @@
-use crate::{containers, process::capture, project::Project};
+use crate::{containers::Backend, process::capture, project::Project};
 use std::{
     env,
     fmt::Write as _,
@@ -49,15 +49,15 @@ impl Editor {
         }
     }
 
-    pub(super) fn open(&self, project: &Project) -> io::Result<()> {
+    pub(super) fn open(&self, backend: Backend, project: &Project) -> io::Result<()> {
         let workspace = project.directory().to_str().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "VS Code needs a UTF-8 project path",
             )
         })?;
-        let engine = containers::detect_engine()?;
-        let user = containers::workspace_user(project.name(), project.directory())?;
+        let engine = backend.engine()?;
+        let user = backend.workspace_user(project.name(), project.directory())?;
         let user_dir = self.user_dir()?;
         fs::create_dir_all(&user_dir)?;
         let lock = OpenOptions::new()

@@ -34,11 +34,12 @@ Keep project rules and decisions in this repository.
 
 ## Distrobox and development
 
-- Use Distrobox for container operations. Detect the engine before calling it
-  directly when Distrobox does not cover an operation. Distrobox is the only
-  external program required by the core CLI. The `box code` command uses VS Code.
-- Use the project directory name to select existing containers in Distrobox.
-  Keep container state in Distrobox and its engine.
+- Route container operations through the Distrobox and Toolbx adapters. Use the
+  backend CLI where it provides the operation and use its engine for the rest.
+  Detect Distrobox's engine before calling it directly. Toolbx uses Podman.
+  The `box code` command also uses VS Code.
+- Use the project directory name to select existing containers managed by the
+  selected backend. Keep container state in the backend and its engine.
 - Develop in the repo's Distrobox environment. Follow the README to build the
   image, start it with `box` and open the VS Code installed inside it.
 - Use Bash for shell commands. Run long, non-interactive commands in the foreground
