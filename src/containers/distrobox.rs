@@ -20,6 +20,13 @@ pub fn exists(name: &str) -> io::Result<bool> {
     Ok(state(name)?.is_some())
 }
 
+pub fn status(name: &str) -> io::Result<String> {
+    let engine = selected_engine()?;
+    let status = state(name)?;
+    let status = status.as_deref().unwrap_or("missing");
+    Ok(format!("{name}\t{engine}\t{status}"))
+}
+
 fn state(name: &str) -> io::Result<Option<String>> {
     let output = Command::new("distrobox")
         .args(["list", "--no-color"])
@@ -197,7 +204,7 @@ fn enter_command(name: &str, command: Option<&[OsString]>) -> Command {
     process
 }
 
-pub fn validate(manifest: &Path, name: &str) -> io::Result<ExitCode> {
+pub fn validate(manifest: &Path, name: &str, show_plan: bool) -> io::Result<ExitCode> {
     let output = Command::new("distrobox")
         .args(["assemble", "create", "--dry-run", "--file"])
         .arg(manifest)
@@ -210,6 +217,9 @@ pub fn validate(manifest: &Path, name: &str) -> io::Result<ExitCode> {
     let plan = std::str::from_utf8(&output.stdout)
         .map_err(|_| io::Error::other("distrobox returned an invalid create plan"))?;
     validate_create_plan(plan)?;
+    if show_plan {
+        io::stdout().lock().write_all(plan.as_bytes())?;
+    }
     Ok(ExitCode::SUCCESS)
 }
 

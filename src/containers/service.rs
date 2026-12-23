@@ -10,10 +10,10 @@ pub fn enter(project: &Project, command: Option<&[OsString]>) -> io::Result<Exit
     distrobox::enter(project.name(), command)
 }
 
-pub fn rebuild(project: &Project) -> io::Result<ExitCode> {
+pub fn rebuild(project: &Project, dry_run: bool) -> io::Result<ExitCode> {
     let file = project.manifest_file();
-    let status = distrobox::validate(&file, project.name())?;
-    if status != ExitCode::SUCCESS {
+    let status = distrobox::validate(&file, project.name(), dry_run)?;
+    if dry_run || status != ExitCode::SUCCESS {
         return Ok(status);
     }
     let status = distrobox::remove(project.name())?;

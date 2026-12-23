@@ -52,11 +52,15 @@ box code      # Open the project in VS Code
 | --- | --- |
 | `box` | Enter the project's container. Create it from `distrobox.ini` when needed. |
 | `box -- <command>` | Run a command inside the project's container. |
+| `box edit <vim\|nvim\|nano> [args...]` | Open a terminal editor inside the project container. |
+| `box status` | Print the project container name, selected engine, and status. |
 | `box stop` | Stop the project container. |
 | `box rm` | Remove the project container. |
 | `box rebuild` | Validate and recreate the project container without entering it. |
+| `box rebuild --dry-run` | Validate the manifest and print the Distrobox creation plan. |
 | `box snapshot` | Save the project container as a local image and print its snapshot key. |
 | `box snapshot list` | Print one local snapshot key per line for the current project. |
+| `box snapshot rm <key>` | Remove a local snapshot owned by the current project. |
 | `box rollback <key>` | Recreate the project container from a local snapshot. |
 | `box code [--native\|--flatpak]` | Open the project in VS Code using the project container. |
 | `box --help` | Show the command reference. |
@@ -67,6 +71,11 @@ existing container with that name is usable whether it was created with `box`
 or Distrobox directly. Directories with the same name address the same container
 when Distrobox uses the same engine. Distrobox is the only required external
 program for the core CLI. The optional `box code` command requires VS Code.
+
+Successful operations return exit status `0`. Invalid command syntax returns
+`2`. Dev Distrobox errors report a diagnostic on stderr and return `1`.
+Operations delegated to Distrobox can return its failure status. `box -- <command>`
+and `box edit` forward the program's exit status after the container is ready.
 
 ## Project manifest
 
@@ -86,6 +95,16 @@ so stdout can be used by the command.
 
 ## Container lifecycle
 
+Run `box status` from a project directory to inspect its container. It prints
+one tab-separated line with the container name, engine, and status reported by
+Distrobox. The status field is `missing` if there is no matching container.
+Both cases succeed, including in a directory without a manifest.
+
+```bash
+box status            # For example, my-project, podman, missing
+box rebuild --dry-run # Preview the Distrobox creation plan on stdout
+```
+
 Run `box stop` when you are done working, then `box` to start and enter the same
 container later. After changing `distrobox.ini`, run `box rebuild` to apply the
 new configuration. Use `box rm` to remove the container when you no longer need it.
@@ -99,6 +118,8 @@ older versions are ignored and can be left in place.
 recreates the container without entering it. It also creates a missing
 container. Removal and rebuild delete data in the container writable layer and
 preserve the mounted home directory.
+The `--dry-run` option validates and prints the creation plan without removing,
+creating, or starting the container. The plan format is provided by Distrobox.
 
 ## Snapshots
 
@@ -115,6 +136,10 @@ A snapshot captures the container filesystem. Mounted directories, including
 the project and home directories, are stored separately. Snapshot images are
 untagged, so engine image pruning can remove them.
 
+The engine pauses a running container while taking a snapshot. If the engine
+cannot pause containers, as with the nested Podman configuration used for
+development, run `box stop` before `box snapshot`.
+
 Pass a full key printed by `box snapshot list` to `box rollback <key>`.
 Rollback checks the snapshot and the current project's `distrobox.ini` before
 removing the existing container. It uses the current manifest for mounts and
@@ -122,6 +147,27 @@ other container settings, with the local snapshot as the image source. A
 missing container can also be restored. Rollback replaces the container
 writable layer and preserves mounted data. If recreation fails, fix the
 reported error and retry with the same key.
+
+Run `box snapshot rm "$key"` to delete a snapshot owned by this project. A
+successful deletion is silent. If the engine reports that the snapshot is in
+use by a container or another image, the command fails and keeps the snapshot.
+
+## Terminal editors
+
+Run `box edit` from your terminal and choose Vim (`vim`), Neovim (`nvim`), or
+Nano (`nano`). The editor runs inside the project container. Its arguments are
+passed as given, and the command works with or without a file argument.
+
+```bash
+box edit vim README.md
+box edit nvim 'notes with spaces.md'
+box edit nano
+```
+
+Install the editor inside the container using the package names for the image.
+For example, a Debian manifest can include `additional_packages="vim neovim nano"`.
+If the editor is unavailable inside the container, `box edit` reports its name
+on stderr and exits with status `127`.
 
 ## VS Code
 
@@ -145,6 +191,14 @@ user settings and connection settings are preserved.
 
 On the first connection, Dev Containers asks whether you trust the container.
 Confirm in VS Code if you trust the container's origin.
+
+To verify a first connection, run one of the two commands above from the host
+and confirm the window opens the intended project with a container shown in
+the remote indicator. Open the integrated terminal and check that `pwd` is the
+project directory and `id -u` reports a non-root user. Repeat with the other
+installation. Run `code --status` for native VS Code or
+`flatpak run com.visualstudio.code --status` for Flatpak to see the remote
+container and folder from the host terminal.
 
 ### Podman and Dev Containers
 
@@ -324,7 +378,30 @@ This Bash script builds offline, uses an isolated temporary HOME and fake Distro
 and checks creation, reuse of Distrobox containers by name, validation before
 rebuild, failed or interrupted creation and retry, argument, stream and exit
 status forwarding, snapshot isolation, rollback and VS Code launcher selection.
-It needs no container engine. Use the nested engine for real integration checks.
+It needs no container engine.
+
+Run the real integration check separately against the engine selected by
+Distrobox. It creates a temporary project, uses a disposable Debian container
+by default, and removes its test resources on exit. Distrobox may need network
+access to initialize the image on its first start.
+
+```bash
+DBX_CONTAINER_MANAGER=podman timeout 600 ./scripts/check-real-container.sh </dev/null
+DBX_CONTAINER_MANAGER=docker timeout 600 ./scripts/check-real-container.sh </dev/null
+```
+
+Use the Podman command inside the development container to exercise nested
+Podman. The script takes a snapshot of a stopped container by default. To test
+a running snapshot on a host with cgroups support, set
+`BOX_TEST_SNAPSHOT_MODE=running`. Set `BOX_TEST_IMAGE` to use another
+Distrobox-compatible image with a writable `/var/tmp` inside the container.
+Pass a binary path as the first argument to test an existing build.
+
+Set `BOX_TEST_TERMINAL_EDITORS=1` with the default Debian image to install Vim,
+Neovim, and Nano in the temporary container and test saving a file in each
+editor through a pseudo-terminal. This option uses Python 3 on the host.
+
+See [TODO.md](TODO.md) for the roadmap to 1.0.0.
 
 ## Build from source
 
@@ -345,4 +422,5 @@ Install a local build.
 Develop on a branch and release from `main`. Push a version tag that matches
 `Cargo.toml`, such as `v0.1.0`. In GitHub Actions, start **Release** manually
 and enter that tag. The workflow builds the tagged source and publishes the three
-binaries. The build script works without GitHub.
+binaries. A tag such as `v1.0.0-rc.1` produces a GitHub pre-release. The default
+installer follows the latest stable release. The build script works without GitHub.

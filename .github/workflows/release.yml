@@ -4,7 +4,7 @@ on:
   workflow_dispatch:
     inputs:
       tag:
-        description: Existing release tag (vX.Y.Z)
+        description: Existing release tag (vX.Y.Z or vX.Y.Z-rc.N)
         required: true
         type: string
 
@@ -38,4 +38,9 @@ jobs:
             printf 'Tag %s does not match %s\n' "$RELEASE_TAG" "$version" >&2
             exit 1
           fi
-          gh release create "$RELEASE_TAG" --verify-tag --generate-notes dist/devdistrobox-linux-*
+          release_options=(--verify-tag --generate-notes)
+          release_version="${version#devdistrobox }"
+          if [[ "${release_version%%+*}" == *-* ]]; then
+            release_options+=(--prerelease --latest=false)
+          fi
+          gh release create "$RELEASE_TAG" "${release_options[@]}" dist/devdistrobox-linux-*

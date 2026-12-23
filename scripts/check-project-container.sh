@@ -276,8 +276,13 @@ set -euo pipefail
 key=$(printf '%064d' 1)
 case "$1 $2" in
   'container commit')
-    [[ "$3" == --pause=true && "$4" == --change && "$6" == snapshots ]]
-    printf '%s\n' "${5#LABEL }" > "$FAKE_STATE/snapshot-label"
+    shift 2
+    if [[ "$1" == --pause=true ]]; then
+      printf 'Flag --pause has been deprecated, and enabled by default.\n'
+      shift
+    fi
+    [[ $# == 3 && "$1" == --change && "$3" == snapshots ]]
+    printf '%s\n' "${2#LABEL }" > "$FAKE_STATE/snapshot-label"
     printf 'sha256:%s\n' "$key" ;;
   'image list')
     [[ "$3" == --all && "$4" == --no-trunc && "$5" == --filter ]]
@@ -289,6 +294,14 @@ case "$1 $2" in
     [[ -f "$FAKE_STATE/snapshot-label" && ! -e "$FAKE_STATE/image-missing" ]]
     label=$(cat "$FAKE_STATE/snapshot-label")
     printf 'sha256:%s %s\n' "$key" "${label#*=}" ;;
+  'image rm')
+    [[ $# == 4 && "$3" == --no-prune && "$4" == "sha256:$key" ]]
+    if [[ -f "$FAKE_STATE/snapshots.container" ]]; then
+      printf 'snapshot image is in use\n' >&2
+      exit 1
+    fi
+    rm "$FAKE_STATE/snapshot-label"
+    printf 'Deleted: %s\n' "$key" ;;
   'container inspect')
     [[ "$3" == --format && "$5" == snapshots ]]
     cat "$FAKE_STATE/$5.image" ;;
@@ -400,7 +413,7 @@ grep -q 'code --version failed' "$work/err" || fail 'broken native VS Code was i
 
 # Restrict PATH so Flatpak is the only editor candidate, even on a host with code.
 mkdir "$work/flatpak-bin"
-for executable in bash cat id sh; do
+for executable in bash cat grep id sh; do
   ln -s "$(command -v "$executable")" "$work/flatpak-bin/$executable"
 done
 ln -s "$work/bin/distrobox" "$work/flatpak-bin/distrobox"
@@ -456,4 +469,73 @@ cmp "$FAKE_STATE/flatpak-calls" <(printf 'info\n') || fail 'missing Flatpak edit
 status=0
 "$binary" code --native --flatpak > "$work/out" 2> "$work/err" || status=$?
 [[ $status == 2 ]] || fail 'conflicting editor selectors did not return a usage error'
+
+project status-and-preview
+before=$(mutations)
+[[ $("$binary" status) == $'status-and-preview\tpodman\tmissing' ]] || fail 'status for a missing container'
+[[ $(DBX_CONTAINER_MANAGER=docker "$binary" status) == $'status-and-preview\tdocker\tmissing' ]] || fail 'status selected the wrong engine'
+"$binary" rebuild --dry-run > "$work/plan"
+grep -Fxq -- '--name "status-and-preview"' "$work/plan" || fail 'rebuild preview did not print the create plan'
+[[ $(mutations) == "$before" ]] || fail 'status or preview created a container'
+printf 'Up 3 seconds\n' > "$FAKE_STATE/status-and-preview.container"
+[[ $("$binary" status) == $'status-and-preview\tpodman\tUp 3 seconds' ]] || fail 'status for an existing container'
+"$binary" rebuild --dry-run > "$work/plan"
+[[ $(mutations) == "$before" ]] || fail 'preview replaced the existing container'
+[[ $(cat "$FAKE_STATE/status-and-preview.container") == 'Up 3 seconds' ]] || fail 'preview changed container state'
+printf 'image=ubuntu\n' >> distrobox.ini
+touch "$FAKE_STATE/invalid"
+refuse_command rebuild --dry-run
+rm "$FAKE_STATE/invalid"
+[[ ! -s "$work/out" ]] || fail 'invalid preview printed a successful plan'
+[[ $(mutations) == "$before" ]] || fail 'invalid preview mutated an existing container'
+
+cd "$work/elsewhere/snapshots"
+refuse_command snapshot rm "$key"
+grep -Fq 'snapshot image does not belong to this project' "$work/err" || fail 'missing foreign snapshot diagnostic'
+[[ -f "$FAKE_STATE/snapshot-label" ]] || fail 'foreign snapshot was removed'
+cd "$work/snapshots"
+refuse_command snapshot rm short
+grep -Fq 'snapshot key must be 64 lowercase hexadecimal characters' "$work/err" || fail 'missing invalid key diagnostic'
+refuse_command snapshot rm "$key"
+grep -Fq 'snapshot image is in use' "$work/err" || fail 'missing image-in-use diagnostic'
+[[ $("$binary" snapshot list) == "$key" ]] || fail 'failed removal lost the snapshot'
+"$binary" rm
+"$binary" snapshot rm "$key" > "$work/out"
+[[ ! -s "$work/out" && -z $("$binary" snapshot list) ]] || fail 'snapshot removal output or state'
+refuse_command snapshot rm "$key"
+
+# Terminal editors use the same container streams and argument passing as box --.
+project terminal-editors
+editor_bin="$work/flatpak-bin"
+cat > "$editor_bin/terminal-editor" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\0' "${0##*/}" "$@"
+cat
+exit 43
+FAKE
+chmod +x "$editor_bin/terminal-editor"
+for editor in vim nvim nano; do
+  ln -s terminal-editor "$editor_bin/$editor"
+  status=0
+  PATH="$editor_bin" "$binary" edit "$editor" 'file with spaces' '' < "$work/input" > "$work/out" 2> "$work/err" || status=$?
+  if [[ $status != 43 ]]; then
+    cat "$work/err" >&2
+    fail "$editor exit status was $status, expected 43"
+  fi
+  { printf '%s\0' "$editor" 'file with spaces' ''; cat "$work/input"; } > "$work/expected"
+  cmp "$work/expected" "$work/out" || fail "$editor did not receive arguments and stdin"
+done
+[[ -f "$FAKE_STATE/terminal-editors.container" ]] || fail 'edit did not create the project container'
+
+rm "$editor_bin/nvim"
+status=0
+PATH="$editor_bin" "$binary" edit nvim > "$work/out" 2> "$work/err" || status=$?
+[[ $status == 127 && ! -s "$work/out" ]] || fail 'missing terminal editor exit status or output'
+grep -Fq 'nvim is unavailable in the project container' "$work/err" || fail 'missing terminal editor diagnostic'
+
+project unknown-editor
+status=0
+"$binary" edit unknown > "$work/out" 2> "$work/err" || status=$?
+[[ $status == 2 && ! -e "$FAKE_STATE/unknown-editor.container" ]] || fail 'unknown editor did not return a usage error before creating a container'
 printf 'Simulated project container checks passed.\n'

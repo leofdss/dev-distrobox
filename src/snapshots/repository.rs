@@ -71,9 +71,10 @@ impl SnapshotImage {
 pub fn save(project: &Project) -> io::Result<String> {
     let engine = detect_engine()?;
     let label = format!("LABEL {}", project_label(project.directory()));
+    // Both engines pause by default. Docker can print a warning for --pause on stdout.
     let result = capture(
         Command::new(engine)
-            .args(["container", "commit", "--pause=true", "--change"])
+            .args(["container", "commit", "--change"])
             .arg(label)
             .arg(project.name()),
         "container commit",
@@ -98,6 +99,15 @@ pub fn list(project: &Project) -> io::Result<Vec<String>> {
     keys.sort_unstable();
     keys.dedup();
     Ok(keys)
+}
+
+pub fn remove(project: &Project, key: &OsStr) -> io::Result<()> {
+    let image = SnapshotImage::find(project, key)?;
+    capture(
+        Command::new(image.engine()).args(["image", "rm", "--no-prune", image.reference()]),
+        "snapshot removal",
+    )?;
+    Ok(())
 }
 
 fn project_label(directory: &Path) -> String {
