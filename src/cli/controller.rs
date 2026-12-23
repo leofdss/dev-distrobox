@@ -20,10 +20,22 @@ Commands:
   box rollback <key>         Recreate the project container from the specified snapshot.
   box code [--native|--flatpak]
                              Open the project in VS Code using the project container.
+  box edit <vim|nvim|nano> [args...]
+                             Open a terminal editor inside the project container.
 
 Options:
   -h, --help                 Show this help.
   -V, --version              Show the version.";
+
+const RUN_TERMINAL_EDITOR: &str = r#"
+editor=$1
+shift
+if ! command -v "$editor" >/dev/null 2>&1; then
+    printf 'devdistrobox: %s is unavailable in the project container. Install it there and retry.\n' "$editor" >&2
+    exit 127
+fi
+exec "$editor" "$@"
+"#;
 
 pub fn run(args: &[OsString]) -> ExitCode {
     if let Some(operation) = parse_operation(args) {
@@ -77,5 +89,16 @@ fn dispatch(operation: Operation<'_>) -> io::Result<ExitCode> {
         Operation::Rollback(key) => snapshots::rollback(&project, key),
 
         Operation::Code(editor) => vscode::open(&project, editor),
+        Operation::Edit { editor, args } => {
+            let mut command = vec![
+                "sh".into(),
+                "-c".into(),
+                RUN_TERMINAL_EDITOR.into(),
+                "box edit".into(),
+                editor.to_owned(),
+            ];
+            command.extend_from_slice(args);
+            containers::enter(&project, Some(&command))
+        }
     }
 }

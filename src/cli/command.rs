@@ -7,12 +7,18 @@ pub(super) enum Operation<'a> {
     Status,
     Stop,
     Remove,
-    Rebuild { dry_run: bool },
+    Rebuild {
+        dry_run: bool,
+    },
     Snapshot,
     SnapshotList,
     SnapshotRemove(&'a OsStr),
     Rollback(&'a OsStr),
     Code(Option<Editor>),
+    Edit {
+        editor: &'a OsStr,
+        args: &'a [OsString],
+    },
 }
 
 pub(super) fn parse_operation(args: &[OsString]) -> Option<Operation<'_>> {
@@ -40,6 +46,14 @@ pub(super) fn parse_operation(args: &[OsString]) -> Option<Operation<'_>> {
         }
         [arg, option] if arg == "code" && option == "--flatpak" => {
             Some(Operation::Code(Some(Editor::Flatpak)))
+        }
+        [arg, editor, files @ ..]
+            if arg == "edit" && matches!(editor.to_str(), Some("vim" | "nvim" | "nano")) =>
+        {
+            Some(Operation::Edit {
+                editor,
+                args: files,
+            })
         }
         _ => None,
     }

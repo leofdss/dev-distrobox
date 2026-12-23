@@ -52,6 +52,7 @@ box code      # Open the project in VS Code
 | --- | --- |
 | `box` | Enter the project's container. Create it from `distrobox.ini` when needed. |
 | `box -- <command>` | Run a command inside the project's container. |
+| `box edit <vim\|nvim\|nano> [args...]` | Open a terminal editor inside the project container. |
 | `box status` | Print the project container name, selected engine, and status. |
 | `box stop` | Stop the project container. |
 | `box rm` | Remove the project container. |
@@ -74,7 +75,7 @@ program for the core CLI. The optional `box code` command requires VS Code.
 Successful operations return exit status `0`. Invalid command syntax returns
 `2`. Dev Distrobox errors report a diagnostic on stderr and return `1`.
 Operations delegated to Distrobox can return its failure status. `box -- <command>`
-forwards the command's exit status after the container is ready.
+and `box edit` forward the program's exit status after the container is ready.
 
 ## Project manifest
 
@@ -150,6 +151,23 @@ reported error and retry with the same key.
 Run `box snapshot rm "$key"` to delete a snapshot owned by this project. A
 successful deletion is silent. If the engine reports that the snapshot is in
 use by a container or another image, the command fails and keeps the snapshot.
+
+## Terminal editors
+
+Run `box edit` from your terminal and choose Vim (`vim`), Neovim (`nvim`), or
+Nano (`nano`). The editor runs inside the project container. Its arguments are
+passed as given, and the command works with or without a file argument.
+
+```bash
+box edit vim README.md
+box edit nvim 'notes with spaces.md'
+box edit nano
+```
+
+Install the editor inside the container using the package names for the image.
+For example, a Debian manifest can include `additional_packages="vim neovim nano"`.
+If the editor is unavailable inside the container, `box edit` reports its name
+on stderr and exits with status `127`.
 
 ## VS Code
 
@@ -379,6 +397,10 @@ a running snapshot on a host with cgroups support, set
 Distrobox-compatible image with a writable `/var/tmp` inside the container.
 Pass a binary path as the first argument to test an existing build.
 
+Set `BOX_TEST_TERMINAL_EDITORS=1` with the default Debian image to install Vim,
+Neovim, and Nano in the temporary container and test saving a file in each
+editor through a pseudo-terminal. This option uses Python 3 on the host.
+
 See [TODO.md](TODO.md) for the roadmap to 1.0.0.
 
 ## Build from source
@@ -400,4 +422,5 @@ Install a local build.
 Develop on a branch and release from `main`. Push a version tag that matches
 `Cargo.toml`, such as `v0.1.0`. In GitHub Actions, start **Release** manually
 and enter that tag. The workflow builds the tagged source and publishes the three
-binaries. The build script works without GitHub.
+binaries. A tag such as `v1.0.0-rc.1` produces a GitHub pre-release. The default
+installer follows the latest stable release. The build script works without GitHub.

@@ -413,7 +413,7 @@ grep -q 'code --version failed' "$work/err" || fail 'broken native VS Code was i
 
 # Restrict PATH so Flatpak is the only editor candidate, even on a host with code.
 mkdir "$work/flatpak-bin"
-for executable in bash cat id sh; do
+for executable in bash cat grep id sh; do
   ln -s "$(command -v "$executable")" "$work/flatpak-bin/$executable"
 done
 ln -s "$work/bin/distrobox" "$work/flatpak-bin/distrobox"
@@ -503,4 +503,39 @@ grep -Fq 'snapshot image is in use' "$work/err" || fail 'missing image-in-use di
 "$binary" snapshot rm "$key" > "$work/out"
 [[ ! -s "$work/out" && -z $("$binary" snapshot list) ]] || fail 'snapshot removal output or state'
 refuse_command snapshot rm "$key"
+
+# Terminal editors use the same container streams and argument passing as box --.
+project terminal-editors
+editor_bin="$work/flatpak-bin"
+cat > "$editor_bin/terminal-editor" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+printf '%s\0' "${0##*/}" "$@"
+cat
+exit 43
+FAKE
+chmod +x "$editor_bin/terminal-editor"
+for editor in vim nvim nano; do
+  ln -s terminal-editor "$editor_bin/$editor"
+  status=0
+  PATH="$editor_bin" "$binary" edit "$editor" 'file with spaces' '' < "$work/input" > "$work/out" 2> "$work/err" || status=$?
+  if [[ $status != 43 ]]; then
+    cat "$work/err" >&2
+    fail "$editor exit status was $status, expected 43"
+  fi
+  { printf '%s\0' "$editor" 'file with spaces' ''; cat "$work/input"; } > "$work/expected"
+  cmp "$work/expected" "$work/out" || fail "$editor did not receive arguments and stdin"
+done
+[[ -f "$FAKE_STATE/terminal-editors.container" ]] || fail 'edit did not create the project container'
+
+rm "$editor_bin/nvim"
+status=0
+PATH="$editor_bin" "$binary" edit nvim > "$work/out" 2> "$work/err" || status=$?
+[[ $status == 127 && ! -s "$work/out" ]] || fail 'missing terminal editor exit status or output'
+grep -Fq 'nvim is unavailable in the project container' "$work/err" || fail 'missing terminal editor diagnostic'
+
+project unknown-editor
+status=0
+"$binary" edit unknown > "$work/out" 2> "$work/err" || status=$?
+[[ $status == 2 && ! -e "$FAKE_STATE/unknown-editor.container" ]] || fail 'unknown editor did not return a usage error before creating a container'
 printf 'Simulated project container checks passed.\n'
