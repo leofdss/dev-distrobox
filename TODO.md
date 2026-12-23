@@ -29,31 +29,22 @@ checkout. Release tags and published binaries follow the [release workflow](READ
 
 ## 0.7.0 · Terminal editors
 
-The current command forwarding works with an editor available in the container.
-For example, `box -- vim README.md`, `box -- nvim README.md`, or
-`box -- nano README.md`.
-
-- [ ] Add one command for opening files inside the project container with Vim
-  (`vim`), Neovim (`nvim`), or Nano (`nano`). Choose the CLI syntax before
-  adding the command to the public contract.
-- [ ] Reuse `box --` semantics for container selection, terminal input, file
+- [x] Open terminal editors in the project container with `box edit vim`,
+  `box edit nvim`, and `box edit nano`.
+- [x] Reuse `box --` semantics for container selection, terminal input, file
   arguments with spaces, and editor exit codes.
-- [ ] Report which executable is missing inside the container and let the
+- [x] Report which executable is missing inside the container and let the
   project manifest control editor installation.
-- [ ] Test all three editors in an interactive terminal and cover missing
+- [x] Test all three editors in an interactive terminal and cover missing
   executables and file argument forwarding with deterministic tests.
 
-The Neovim 0.13.0 terminal check through `box --` has verified opening, editing,
-and saving a file with spaces in its name. The dedicated command and the Vim
-and Nano checks are pending.
+## Release candidate · 1.0.0-rc.1
 
-## 0.9.0 · Release candidate
-
-- [ ] Verify a clean install and an update from `v0.3.0` with the candidate
+- [x] Verify a clean install and an update from `v0.3.0` with the candidate
   release binary.
 - [ ] Run the real integration suite with Podman and Docker. Record the tested
   engine versions and the native and Flatpak editor combinations that passed.
-- [ ] Run `--version` and `--help` for the candidate binaries on x86-64,
+- [x] Run `--version` and `--help` for the candidate binaries on x86-64,
   ARM64, and RISC-V 64, using emulation where applicable.
 
 For the development build, a clean install and an upgrade from the published
@@ -61,13 +52,15 @@ For the development build, a clean install and an upgrade from the published
 for ARM64 and RISC-V 64. The real integration checks passed with Distrobox
 1.8.2.5 and Podman 5.4.2 (nested, stopped snapshots), Podman 6.2.1 (host, running
 snapshots), and Docker 29.10.1 (rootless with `vfs`, stopped snapshots). Repeat
-these checks on the release candidate.
+the full lifecycle checks on the release candidate. The first candidate reruns
+timed out while entering fresh containers. Native VS Code and the Flatpak both
+opened a candidate workspace and recorded a remote connection to `dev-distrobox`.
 
 ## 1.0.0 · Stable CLI contract
 
 - [x] Document how project directories select containers and snapshots, the
   command exit statuses, and the data affected by removal, rebuild, and rollback.
-- [ ] Review the command syntax and stdout formats against the release
+- [x] Review the command syntax and stdout formats against the release
   candidate, including the terminal editor command.
-- [ ] Confirm the release candidate passes the published compatibility and
-  installation checks before tagging `v1.0.0`.
+- [ ] Complete the candidate review and confirm the compatibility checks before
+  tagging `v1.0.0`.
