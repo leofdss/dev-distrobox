@@ -22,12 +22,6 @@ image=${BOX_TEST_IMAGE:-docker.io/library/debian:trixie-slim}
 snapshot_mode=${BOX_TEST_SNAPSHOT_MODE:-stopped}
 [[ "$snapshot_mode" == stopped || "$snapshot_mode" == running ]] ||
     fail 'BOX_TEST_SNAPSHOT_MODE must be stopped or running'
-test_editors=${BOX_TEST_TERMINAL_EDITORS:-0}
-case "$test_editors" in
-    0) ;;
-    1) command -v python3 >/dev/null || fail 'the terminal checks need python3 on the host' ;;
-    *) fail 'BOX_TEST_TERMINAL_EDITORS must be 0 or 1' ;;
-esac
 
 work=$(mktemp -d /tmp/devdistrobox-integration.XXXXXXXX)
 name=${work##*/}
@@ -84,9 +78,6 @@ volume=$work:$work
 unshare_process=true
 additional_flags=--label=io.devdistrobox.integration=$name
 EOF
-if [[ "$test_editors" == 1 ]]; then
-    printf 'additional_packages="vim neovim nano"\n' >> distrobox.ini
-fi
 
 container_id() {
     "$engine" container inspect --format '{{.Id}}' "$name"
@@ -112,10 +103,6 @@ cmp expected output
 grep -Fxq 'real stderr' diagnostics || fail 'stderr was not forwarded'
 [[ $("$engine" container inspect --format "$owner_format" "$name") == "$name" ]] ||
     fail 'the container does not have the integration-test ownership label'
-if [[ "$test_editors" == 1 ]]; then
-    python3 "$repo/scripts/check-terminal-editors.py" "$binary"
-fi
-
 original=$(container_id)
 mv distrobox.ini saved.ini
 "$binary" -- true

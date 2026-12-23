@@ -1,4 +1,4 @@
-use crate::{containers::detect_engine, process::capture, project::Project};
+use crate::{containers::Backend, process::capture, project::Project};
 use std::{ffi::OsStr, fmt::Write, io, os::unix::ffi::OsStrExt, path::Path, process::Command};
 
 const PROJECT_LABEL: &str = "io.devdistrobox.snapshot.project";
@@ -10,14 +10,14 @@ pub struct SnapshotImage {
 }
 
 impl SnapshotImage {
-    pub fn find(project: &Project, key: &OsStr) -> io::Result<Self> {
+    pub fn find(backend: Backend, project: &Project, key: &OsStr) -> io::Result<Self> {
         let key = key.to_str().filter(|key| valid_key(key)).ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
                 "snapshot key must be 64 lowercase hexadecimal characters",
             )
         })?;
-        let engine = detect_engine()?;
+        let engine = backend.engine()?;
         let reference = format!("sha256:{key}");
         let format = format!(r#"{{{{.Id}}}} {{{{index .Config.Labels "{PROJECT_LABEL}"}}}}"#);
         let result = capture(
@@ -68,8 +68,8 @@ impl SnapshotImage {
     }
 }
 
-pub fn save(project: &Project) -> io::Result<String> {
-    let engine = detect_engine()?;
+pub fn save(backend: Backend, project: &Project) -> io::Result<String> {
+    let engine = backend.engine()?;
     let label = format!("LABEL {}", project_label(project.directory()));
     // Both engines pause by default. Docker can print a warning for --pause on stdout.
     let result = capture(
@@ -82,8 +82,8 @@ pub fn save(project: &Project) -> io::Result<String> {
     Ok(image_key(result.trim())?.to_owned())
 }
 
-pub fn list(project: &Project) -> io::Result<Vec<String>> {
-    let engine = detect_engine()?;
+pub fn list(backend: Backend, project: &Project) -> io::Result<Vec<String>> {
+    let engine = backend.engine()?;
     let filter = format!("label={}", project_label(project.directory()));
     let result = capture(
         Command::new(engine)
@@ -101,8 +101,8 @@ pub fn list(project: &Project) -> io::Result<Vec<String>> {
     Ok(keys)
 }
 
-pub fn remove(project: &Project, key: &OsStr) -> io::Result<()> {
-    let image = SnapshotImage::find(project, key)?;
+pub fn remove(backend: Backend, project: &Project, key: &OsStr) -> io::Result<()> {
+    let image = SnapshotImage::find(backend, project, key)?;
     capture(
         Command::new(image.engine()).args(["image", "rm", "--no-prune", image.reference()]),
         "snapshot removal",

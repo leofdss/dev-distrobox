@@ -1,6 +1,11 @@
+use crate::containers::Backend;
 use std::ffi::OsStr;
-use std::io;
+use std::fs::{self, File, OpenOptions};
+use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
+
+// A comment keeps generated manifests usable directly with Distrobox Assemble.
+const BACKEND_HEADER: &str = "# devdistrobox backend: ";
 
 #[derive(Debug)]
 pub struct Project {
@@ -35,6 +40,52 @@ impl Project {
     pub fn manifest_file(&self) -> PathBuf {
         self.directory.join("distrobox.ini")
     }
+
+    pub fn configured_backend(&self) -> io::Result<Option<Backend>> {
+        let path = self.manifest_file();
+        match fs::metadata(&path) {
+            Ok(metadata) if metadata.is_file() => {}
+            Ok(_) => return Ok(None),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+            Err(error) => return Err(error),
+        }
+        let file = File::open(path)?;
+        let mut line = Vec::new();
+        BufReader::new(file).read_until(b'\n', &mut line)?;
+        let Some(value) = line.strip_prefix(BACKEND_HEADER.as_bytes()) else {
+            return Ok(None);
+        };
+        std::str::from_utf8(value)
+            .ok()
+            .and_then(|value| Backend::from_name(value.trim()))
+            .map(Some)
+            .ok_or_else(|| {
+                invalid("invalid backend in distrobox.ini: expected distrobox or toolbx")
+            })
+    }
+
+    pub fn init_manifest(&self, backend: Backend) -> io::Result<()> {
+        let path = self.manifest_file();
+        let mut file = OpenOptions::new()
+            .write(true)
+            .create_new(true)
+            .open(&path)
+            .map_err(|error| {
+                io::Error::new(error.kind(), format!("{}: {error}", path.display()))
+            })?;
+        file.write_all(default_manifest(self.name(), backend).as_bytes())
+    }
+}
+
+fn default_manifest(name: &str, backend: Backend) -> String {
+    let image = match backend {
+        Backend::Distrobox => "mcr.microsoft.com/devcontainers/base:ubuntu24.04",
+        Backend::Toolbx => "quay.io/toolbx/ubuntu-toolbox:24.04",
+    };
+    format!(
+        "{BACKEND_HEADER}{}\n[{name}]\nimage={image}\n",
+        backend.name()
+    )
 }
 
 fn invalid(message: &str) -> io::Error {

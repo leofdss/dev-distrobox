@@ -27,7 +27,7 @@ checkout. Release tags and published binaries follow the [release workflow](READ
 - [x] Document snapshot behavior with a stopped container and with an engine
   that cannot pause a running container.
 
-## 0.7.0 · Terminal editors
+## 0.7.0 · Terminal editors (historical)
 
 - [x] Open terminal editors in the project container with `box edit vim`,
   `box edit nvim`, and `box edit nano`.
@@ -61,6 +61,6 @@ opened a candidate workspace and recorded a remote connection to `dev-distrobox`
 - [x] Document how project directories select containers and snapshots, the
   command exit statuses, and the data affected by removal, rebuild, and rollback.
 - [x] Review the command syntax and stdout formats against the release
-  candidate, including the terminal editor command.
+  candidate.
 - [ ] Complete the candidate review and confirm the compatibility checks before
   tagging `v1.0.0`.
