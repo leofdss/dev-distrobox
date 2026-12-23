@@ -1,3 +1,4 @@
+use crate::vscode::Editor;
 use std::ffi::{OsStr, OsString};
 
 #[derive(Debug, PartialEq, Eq)]
@@ -9,7 +10,7 @@ pub(super) enum Operation<'a> {
     Snapshot,
     SnapshotList,
     Rollback(&'a OsStr),
-    Code,
+    Code(Option<Editor>),
 }
 
 pub(super) fn parse_operation(args: &[OsString]) -> Option<Operation<'_>> {
@@ -24,7 +25,13 @@ pub(super) fn parse_operation(args: &[OsString]) -> Option<Operation<'_>> {
             Some(Operation::SnapshotList)
         }
         [arg, key] if arg == "rollback" => Some(Operation::Rollback(key)),
-        [arg] if arg == "code" => Some(Operation::Code),
+        [arg] if arg == "code" => Some(Operation::Code(None)),
+        [arg, option] if arg == "code" && option == "--native" => {
+            Some(Operation::Code(Some(Editor::Native)))
+        }
+        [arg, option] if arg == "code" && option == "--flatpak" => {
+            Some(Operation::Code(Some(Editor::Flatpak)))
+        }
         _ => None,
     }
 }

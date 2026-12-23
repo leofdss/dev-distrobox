@@ -19,22 +19,37 @@ pub enum Editor {
 }
 
 impl Editor {
-    pub fn find() -> io::Result<Self> {
-        match Self::Native.command().arg("--version").output() {
-            Ok(output) if output.status.success() => return Ok(Self::Native),
-            Ok(_) => return Err(io::Error::other("code --version failed")),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => {}
-            Err(error) => return Err(error),
+    pub(super) fn find(preferred: Option<Self>) -> io::Result<Self> {
+        if preferred != Some(Self::Flatpak) && Self::Native.is_available()? {
+            return Ok(Self::Native);
         }
-        match Command::new("flatpak").args(["info", FLATPAK_ID]).output() {
-            Ok(output) if output.status.success() => Ok(Self::Flatpak),
-            Ok(_) => Err(editor_missing()),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => Err(editor_missing()),
+        if preferred != Some(Self::Native) && Self::Flatpak.is_available()? {
+            return Ok(Self::Flatpak);
+        }
+        let message = match preferred {
+            Some(Self::Native) => "Native VS Code is unavailable (code was not found in PATH)",
+            Some(Self::Flatpak) => "Flatpak VS Code is unavailable (com.visualstudio.code)",
+            None => "VS Code is unavailable (code or Flatpak com.visualstudio.code)",
+        };
+        Err(io::Error::new(io::ErrorKind::NotFound, message))
+    }
+
+    fn is_available(&self) -> io::Result<bool> {
+        let output = match self {
+            Self::Native => self.command().arg("--version").output(),
+            Self::Flatpak => Command::new("flatpak").args(["info", FLATPAK_ID]).output(),
+        };
+        match output {
+            Ok(output) if *self == Self::Native && !output.status.success() => {
+                Err(io::Error::other("code --version failed"))
+            }
+            Ok(output) => Ok(output.status.success()),
+            Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
             Err(error) => Err(error),
         }
     }
 
-    pub fn open(&self, project: &Project) -> io::Result<()> {
+    pub(super) fn open(&self, project: &Project) -> io::Result<()> {
         let workspace = project.directory().to_str().ok_or_else(|| {
             io::Error::new(
                 io::ErrorKind::InvalidInput,
@@ -149,13 +164,6 @@ fn env_path(name: &str) -> Option<PathBuf> {
     env::var_os(name)
         .filter(|value| !value.is_empty())
         .map(PathBuf::from)
-}
-
-fn editor_missing() -> io::Error {
-    io::Error::new(
-        io::ErrorKind::NotFound,
-        "VS Code is unavailable (code or Flatpak com.visualstudio.code)",
-    )
 }
 
 fn run_editor(command: &mut Command, operation: &str) -> io::Result<()> {

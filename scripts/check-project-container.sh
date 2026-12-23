@@ -409,6 +409,7 @@ cat > "$work/flatpak-bin/flatpak" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
 [[ "$2" == com.visualstudio.code ]]
+printf '%s\n' "$1" >> "$FAKE_STATE/flatpak-calls"
 case "$1" in
   info) [[ ! -e "$FAKE_STATE/flatpak-missing" ]] ;;
   run) shift 2; exec "$FAKE_STATE/flatpak-code" "$@" ;;
@@ -426,4 +427,33 @@ grep -Fq "$wrapper" "$flatpak_user/settings.json" || fail 'default Flatpak profi
 touch "$FAKE_STATE/flatpak-missing"
 PATH="$work/flatpak-bin" refuse_command code
 grep -q 'VS Code is unavailable' "$work/err" || fail 'missing editor diagnostic'
+rm "$FAKE_STATE/flatpak-missing"
+
+# Both launchers are available for explicit selection.
+ln -s "$work/flatpak-bin/flatpak" "$work/bin/flatpak"
+: > "$FAKE_STATE/flatpak-calls"
+touch "$FAKE_STATE/code-version-failed"
+"$binary" code --flatpak
+rm "$FAKE_STATE/code-version-failed"
+cmp "$FAKE_STATE/flatpak-calls" <(printf 'info\nrun\nrun\n') || fail 'explicit Flatpak did not use Flatpak'
+[[ $(wc -l < "$FAKE_STATE/code-folders") == 4 ]] || fail 'explicit Flatpak did not open project'
+
+: > "$FAKE_STATE/flatpak-calls"
+"$binary" code --native
+[[ ! -s "$FAKE_STATE/flatpak-calls" ]] || fail 'explicit native selection called Flatpak'
+[[ $(wc -l < "$FAKE_STATE/code-folders") == 5 ]] || fail 'explicit native did not open project'
+
+PATH="$work/flatpak-bin" refuse_command code --native
+grep -Fq 'Native VS Code is unavailable' "$work/err" || fail 'missing native editor diagnostic'
+[[ ! -s "$FAKE_STATE/flatpak-calls" ]] || fail 'missing native editor fell back to Flatpak'
+
+touch "$FAKE_STATE/flatpak-missing"
+refuse_command code --flatpak
+grep -Fq 'Flatpak VS Code is unavailable' "$work/err" || fail 'missing Flatpak editor diagnostic'
+cmp "$FAKE_STATE/flatpak-calls" <(printf 'info\n') || fail 'missing Flatpak editor was launched'
+[[ $(wc -l < "$FAKE_STATE/code-folders") == 5 ]] || fail 'missing selected editor opened a fallback'
+
+status=0
+"$binary" code --native --flatpak > "$work/out" 2> "$work/err" || status=$?
+[[ $status == 2 ]] || fail 'conflicting editor selectors did not return a usage error'
 printf 'Simulated project container checks passed.\n'
