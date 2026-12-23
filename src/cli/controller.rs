@@ -16,7 +16,8 @@ Commands:
   box snapshot               Save the project container as a local image and print its key.
   box snapshot list          List the project snapshot keys.
   box rollback <key>         Recreate the project container from the specified snapshot.
-  box code                   Open the project in VS Code using the project container.
+  box code [--native|--flatpak]
+                             Open the project in VS Code using the project container.
 
 Options:
   -h, --help                 Show this help.
@@ -65,6 +66,6 @@ fn dispatch(operation: Operation<'_>) -> io::Result<ExitCode> {
         }
         Operation::Rollback(key) => snapshots::rollback(&project, key),
 
-        Operation::Code => vscode::open(&project),
+        Operation::Code(editor) => vscode::open(&project, editor),
     }
 }

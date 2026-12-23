@@ -58,7 +58,7 @@ box code      # Open the project in VS Code
 | `box snapshot` | Save the project container as a local image and print its snapshot key. |
 | `box snapshot list` | Print one local snapshot key per line for the current project. |
 | `box rollback <key>` | Recreate the project container from a local snapshot. |
-| `box code` | Open the project in VS Code using the project container. |
+| `box code [--native\|--flatpak]` | Open the project in VS Code using the project container. |
 | `box --help` | Show the command reference. |
 | `box --version` | Show the installed version. |
 
@@ -128,8 +128,15 @@ reported error and retry with the same key.
 Run `box code` from the project directory on the Linux host. It uses the
 same container as `box`, checks that the project directory is writable by
 the Distrobox non-root user, and opens that directory with Dev Containers.
-It uses the host `code` command when available and tries Flatpak
-(`com.visualstudio.code`) otherwise.
+By default, it uses the host `code` command and tries Flatpak
+(`com.visualstudio.code`) if `code` is missing. Pass one option to select a
+specific installation. If that installation is unavailable, the command fails
+with a diagnostic.
+
+```bash
+box code --native
+box code --flatpak
+```
 
 `box code` uses the same VS Code installation and user data as a normal launch
 of `code .` or the Flatpak app. It installs the Dev Containers extension if
