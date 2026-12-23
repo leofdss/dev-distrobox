@@ -1,4 +1,4 @@
-use crate::{distrobox, project::Project};
+use crate::{containers, process::capture, project::Project};
 use std::{
     env,
     fmt::Write as _,
@@ -41,8 +41,8 @@ impl Editor {
                 "VS Code needs a UTF-8 project path",
             )
         })?;
-        let engine = distrobox::detect_engine()?;
-        let user = distrobox::workspace_user(project.name(), project.directory())?;
+        let engine = containers::detect_engine()?;
+        let user = containers::workspace_user(project.name(), project.directory())?;
         let user_dir = self.user_dir()?;
         fs::create_dir_all(&user_dir)?;
         let lock = OpenOptions::new()
@@ -88,7 +88,7 @@ impl Editor {
             0o600,
         )?;
 
-        let extensions = distrobox::capture(
+        let extensions = capture(
             self.command().arg("--list-extensions"),
             "listing VS Code extensions",
         )?;

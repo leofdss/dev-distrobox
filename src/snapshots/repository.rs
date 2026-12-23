@@ -1,7 +1,4 @@
-use crate::{
-    distrobox::{capture, detect_engine},
-    project::Project,
-};
+use crate::{containers::detect_engine, process::capture, project::Project};
 use std::{ffi::OsStr, fmt::Write, io, os::unix::ffi::OsStrExt, path::Path, process::Command};
 
 const PROJECT_LABEL: &str = "io.devdistrobox.snapshot.project";

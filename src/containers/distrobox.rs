@@ -1,3 +1,4 @@
+use crate::process::capture;
 use std::{
     ffi::OsString,
     io::{self, Write},
@@ -185,18 +186,6 @@ pub fn detect_engine() -> io::Result<&'static str> {
             "this command requires Distrobox with Podman or Docker",
         )),
     }
-}
-
-pub fn capture(command: &mut Command, operation: &str) -> io::Result<String> {
-    let output = command
-        .stdin(Stdio::null())
-        .stderr(Stdio::inherit())
-        .output()?;
-    if !output.status.success() {
-        return Err(io::Error::other(format!("{operation} failed")));
-    }
-    String::from_utf8(output.stdout)
-        .map_err(|_| io::Error::other(format!("{operation} returned invalid UTF-8")))
 }
 
 fn enter_command(name: &str, command: Option<&[OsString]>) -> Command {
