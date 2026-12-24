@@ -17,7 +17,7 @@ impl Backend {
         if self == Self::Toolbx {
             return toolbx::rebuild(project, dry_run);
         }
-        let file = project.manifest_file();
+        let file = project.manifest_file(Self::Distrobox);
         let status = distrobox::validate(&file, project.name(), dry_run)?;
         if dry_run || status != ExitCode::SUCCESS {
             return Ok(status);
@@ -34,7 +34,9 @@ impl Backend {
             return Ok(ExitCode::SUCCESS);
         }
         match self {
-            Self::Distrobox => distrobox::assemble(&project.manifest_file(), project.name()),
+            Self::Distrobox => {
+                distrobox::assemble(&project.manifest_file(Self::Distrobox), project.name())
+            }
             Self::Toolbx => toolbx::create(project.name(), &toolbx_manifest::read_image(project)?),
         }
     }
@@ -48,8 +50,11 @@ impl Backend {
         let name = project.name();
         let source = match self {
             Self::Distrobox => {
-                let source =
-                    distrobox_manifest::with_snapshot_image(&project.manifest_file(), name, image)?;
+                let source = distrobox_manifest::with_snapshot_image(
+                    &project.manifest_file(Self::Distrobox),
+                    name,
+                    image,
+                )?;
                 distrobox::assemble_snapshot(&source, name, engine, image, true)?;
                 source
             }

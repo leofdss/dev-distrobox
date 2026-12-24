@@ -1,7 +1,10 @@
 [package]
 name = "devdistrobox"
-version = "1.0.0-rc.2"
+version = "1.0.0"
 edition = "2024"
+
+[dependencies]
+toml = { version = "1.2", default-features = false, features = ["std", "parse", "serde"] }
 
 [profile.release]
 strip = true

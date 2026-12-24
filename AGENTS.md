@@ -10,7 +10,7 @@ Keep project rules and decisions in this repository.
 - Keep the code readable for a Rust beginner. Add a module or interface when it hides
   real complexity or provides a boundary for I/O. Prefer concrete types and small functions.
 - Use synchronous code and the Rust standard library by default. Prefer existing Cargo,
-  Git and Distrobox commands when they already do the job.
+  Git and backend commands when they already do the job.
 - Keep each rule in one place. Document public behavior with a short example and
   explain the reason for decisions that are hard to infer from the code.
 - Make work repeatable from the terminal with no AI or external account.
@@ -41,7 +41,8 @@ Keep project rules and decisions in this repository.
 - Use the project directory name to select existing containers managed by the
   selected backend. Keep container state in the backend and its engine.
 - Develop in the repo's Distrobox environment. Follow the README to build the
-  image, start it with `box` and open the VS Code installed inside it.
+  image and start it with Distrobox Assemble or `box`. The development image
+  includes VS Code.
 - Use Bash for shell commands. Run long, non-interactive commands in the foreground
   with a timeout and closed stdin. Keep interactive terminal sessions available for
   commands that intentionally open a shell.
@@ -55,7 +56,9 @@ Keep project rules and decisions in this repository.
   separately from the default suite.
 - Keep the Rust version pinned in `rust-toolchain.toml` and commit `Cargo.lock`.
   Use the same entry point as the release workflow for formatting, Clippy and tests.
-- Run the check twice inside the development container to confirm the same result.
+- Prepare the toolchain and fetch locked dependencies as described in
+  [Run checks](README.md#run-checks). Run the check twice inside the development
+  container to confirm the same result.
 
   ```bash
   timeout 600 ./scripts/check.sh </dev/null
