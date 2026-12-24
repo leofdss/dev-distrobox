@@ -38,7 +38,7 @@ checkout. Release tags and published binaries follow the [release workflow](READ
 - [x] Test all three editors in an interactive terminal and cover missing
   executables and file argument forwarding with deterministic tests.
 
-## Release candidate · 1.0.0-rc.1
+## Release candidate · 1.0.0-rc.1 (historical)
 
 - [x] Verify a clean install and an update from `v0.3.0` with the candidate
   release binary.
@@ -56,11 +56,23 @@ the full lifecycle checks on the release candidate. The first candidate reruns
 timed out while entering fresh containers. Native VS Code and the Flatpak both
 opened a candidate workspace and recorded a remote connection to `dev-distrobox`.
 
+## Release candidate · 1.0.0-rc.2
+
+- [x] Test Distrobox 1.8.2.5 with Podman 6.2.1 and Docker 29.10.1 rootless
+  using `fuse-overlayfs`. The Podman test included a running snapshot.
+- [x] Test Toolbx 0.3 with Podman 6.2.1, including Ubuntu 24.04, an interactive
+  shell and rollback.
+- [x] Connect VS Code native and Flatpak to a running Toolbx container.
+- [x] Verify the version of the binaries published for x86-64, ARM64 and
+  RISC-V 64, using QEMU for the cross-compiled targets.
+
 ## 1.0.0 · Stable CLI contract
 
 - [x] Document how project directories select containers and snapshots, the
   command exit statuses, and the data affected by removal, rebuild, and rollback.
 - [x] Review the command syntax and stdout formats against the release
   candidate.
-- [ ] Complete the candidate review and confirm the compatibility checks before
-  tagging `v1.0.0`.
+- [x] Verify both manifest formats and repeat the real container checks.
+  Distrobox passed with rootless Docker and with Podman using the local
+  development image. Toolbx passed with Podman and read the generated TOML
+  directly.
