@@ -37,35 +37,32 @@ impl Project {
         &self.directory
     }
 
-    pub fn manifest_file(&self) -> PathBuf {
-        self.directory.join("distrobox.ini")
+    pub fn manifest_file(&self, backend: Backend) -> PathBuf {
+        let name = match backend {
+            Backend::Distrobox => "distrobox.ini",
+            Backend::Toolbx => "toolbox.conf",
+        };
+        self.directory.join(name)
     }
 
     pub fn configured_backend(&self) -> io::Result<Option<Backend>> {
-        let path = self.manifest_file();
-        match fs::metadata(&path) {
-            Ok(metadata) if metadata.is_file() => {}
-            Ok(_) => return Ok(None),
-            Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
-            Err(error) => return Err(error),
-        }
-        let file = File::open(path)?;
-        let mut line = Vec::new();
-        BufReader::new(file).read_until(b'\n', &mut line)?;
-        let Some(value) = line.strip_prefix(BACKEND_HEADER.as_bytes()) else {
-            return Ok(None);
+        let distrobox = self.manifest_file(Backend::Distrobox);
+        let has_distrobox = is_regular_file(&distrobox)?;
+        let legacy_backend = if has_distrobox {
+            legacy_backend(&distrobox)?
+        } else {
+            None
         };
-        std::str::from_utf8(value)
-            .ok()
-            .and_then(|value| Backend::from_name(value.trim()))
-            .map(Some)
-            .ok_or_else(|| {
-                invalid("invalid backend in distrobox.ini: expected distrobox or toolbx")
-            })
+        if is_regular_file(&self.manifest_file(Backend::Toolbx))? {
+            // An old Toolbx manifest can stay in place after migration.
+            return Ok((!has_distrobox || legacy_backend == Some(Backend::Toolbx))
+                .then_some(Backend::Toolbx));
+        }
+        Ok(legacy_backend)
     }
 
     pub fn init_manifest(&self, backend: Backend) -> io::Result<()> {
-        let path = self.manifest_file();
+        let path = self.manifest_file(backend);
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -77,15 +74,41 @@ impl Project {
     }
 }
 
-fn default_manifest(name: &str, backend: Backend) -> String {
-    let image = match backend {
-        Backend::Distrobox => "mcr.microsoft.com/devcontainers/base:ubuntu24.04",
-        Backend::Toolbx => "quay.io/toolbx/ubuntu-toolbox:24.04",
+fn is_regular_file(path: &Path) -> io::Result<bool> {
+    match fs::metadata(path) {
+        Ok(metadata) => Ok(metadata.is_file()),
+        Err(error) if error.kind() == io::ErrorKind::NotFound => Ok(false),
+        Err(error) => Err(error),
+    }
+}
+
+fn legacy_backend(path: &Path) -> io::Result<Option<Backend>> {
+    let file = match File::open(path) {
+        Ok(file) => file,
+        Err(error) if error.kind() == io::ErrorKind::NotFound => return Ok(None),
+        Err(error) => return Err(error),
     };
-    format!(
-        "{BACKEND_HEADER}{}\n[{name}]\nimage={image}\n",
-        backend.name()
-    )
+    let mut line = Vec::new();
+    BufReader::new(file).read_until(b'\n', &mut line)?;
+    let Some(value) = line.strip_prefix(BACKEND_HEADER.as_bytes()) else {
+        return Ok(None);
+    };
+    std::str::from_utf8(value)
+        .ok()
+        .and_then(|value| Backend::from_name(value.trim()))
+        .map(Some)
+        .ok_or_else(|| invalid("invalid backend in distrobox.ini: expected distrobox or toolbx"))
+}
+
+fn default_manifest(name: &str, backend: Backend) -> String {
+    match backend {
+        Backend::Distrobox => format!(
+            "{BACKEND_HEADER}distrobox\n[{name}]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu24.04\n"
+        ),
+        Backend::Toolbx => {
+            "[general]\nimage = \"quay.io/toolbx/ubuntu-toolbox:24.04\"\n".to_owned()
+        }
+    }
 }
 
 fn invalid(message: &str) -> io::Error {

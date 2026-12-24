@@ -13,10 +13,10 @@ Usage: box [--backend distrobox|toolbx] [command]
 Run from the project directory. The devdistrobox executable accepts the same commands.
 
 Commands:
-  box                        Enter the project container, creating it from distrobox.ini if needed.
+  box                        Enter the project container, creating it from its manifest if needed.
   box -- <command> [args...]  Run a command in the project container.
   box init [--backend distrobox|toolbx]
-                             Write an Ubuntu manifest for the selected backend.
+                             Write distrobox.ini or toolbox.conf for an Ubuntu container.
   box status                 Print the container name, engine, and status.
   box stop                   Stop the project container.
   box rm                     Remove the project container.
@@ -67,12 +67,6 @@ fn usage_error() -> ExitCode {
 fn dispatch(operation: Operation<'_>, preferred: Option<Backend>) -> io::Result<ExitCode> {
     let project = Project::from_directory(&env::current_dir()?)?;
     if operation == Operation::Init {
-        if project.manifest_file().symlink_metadata().is_ok() {
-            return Err(io::Error::new(
-                io::ErrorKind::AlreadyExists,
-                format!("{} already exists", project.manifest_file().display()),
-            ));
-        }
         let backend = match preferred {
             Some(backend) => backend,
             None => prompt_backend()?,

@@ -566,27 +566,42 @@ PATH="$work/toolbx-bin" "$binary" rebuild --dry-run > "$work/out"
 grep -Fq 'podman create' "$work/out" || fail 'Distrobox did not take priority'
 PATH="$work/toolbx-bin" "$binary" --backend toolbx rebuild --dry-run > "$work/out"
 cmp "$work/out" <(printf 'toolbox -y create --image localhost/ubuntu toolbx-project\n')
+# A local Toolbx manifest takes precedence over the legacy INI image.
+printf '[toolbx-project]\nimage=alpine\n' > distrobox.ini
+printf '[general]\nimage = "localhost/ubuntu"\n' > toolbox.conf
+PATH="$work/toolbx-bin" "$binary" --backend toolbx rebuild --dry-run > "$work/out"
+cmp "$work/out" <(printf 'toolbox -y create --image localhost/ubuntu toolbx-project\n')
 [[ ! -e "$FAKE_STATE/toolbx-status" ]] || fail 'Toolbx dry run created a container'
 mkdir "$work/selected"
 (
   cd "$work/selected"
   "$binary" init --backend toolbx
-  cmp distrobox.ini <(printf '# devdistrobox backend: toolbx\n[selected]\nimage=quay.io/toolbx/ubuntu-toolbox:24.04\n')
+  cmp toolbox.conf <(printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:24.04"\n')
+  [[ ! -e distrobox.ini ]] || fail 'Toolbx init wrote a Distrobox manifest'
   PATH="$work/toolbx-bin" "$binary" rebuild --dry-run > "$work/out"
   grep -Fq 'toolbox -y create --image quay.io/toolbx/' "$work/out" || fail 'saved Toolbx selection was ignored'
-  PATH="$work/toolbx-bin" "$binary" --backend distrobox rebuild --dry-run > "$work/out"
-  grep -Fq 'podman create' "$work/out" || fail 'explicit selection did not override the manifest'
+  "$binary" init --backend distrobox
+  if "$binary" init --backend toolbx 2> "$work/err"; then fail 'init replaced toolbox.conf'; fi
+  cmp toolbox.conf <(printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:24.04"\n')
+  grep -Fxq 'image=mcr.microsoft.com/devcontainers/base:ubuntu24.04' distrobox.ini
+  PATH="$work/toolbx-bin" "$binary" rebuild --dry-run > "$work/out"
+  grep -Fq 'podman create' "$work/out" || fail 'Distrobox was not preferred with both manifests'
+  PATH="$work/toolbx-bin" "$binary" --backend toolbx rebuild --dry-run > "$work/out"
+  grep -Fq 'toolbox -y create --image quay.io/toolbx/' "$work/out" || fail 'explicit selection did not override the manifest'
+  printf '# devdistrobox backend: toolbx\n[selected]\nimage=localhost/legacy\n' > distrobox.ini
+  PATH="$work/toolbx-bin" "$binary" rebuild --dry-run > "$work/out"
+  grep -Fq 'toolbox -y create --image quay.io/toolbx/' "$work/out" || fail 'leftover legacy manifest changed the backend'
 )
 rm "$work/toolbx-bin/distrobox"
 mkdir "$work/silverblue"
 (
   cd "$work/silverblue"
   if PATH="$work/toolbx-bin" "$binary" init </dev/null 2> "$work/err"; then fail 'init accepted end of input'; fi
-  [[ ! -e distrobox.ini ]] || fail 'cancelled init wrote a manifest'
+  [[ ! -e toolbox.conf && ! -e distrobox.ini ]] || fail 'cancelled init wrote a manifest'
   printf 'invalid\n\n' | PATH="$work/toolbx-bin" "$binary" init 2> "$work/err"
   grep -Fq 'Enter distrobox or toolbx.' "$work/err" || fail 'init did not repeat an invalid prompt'
   grep -Fq '[toolbx]' "$work/err" || fail 'init did not suggest Toolbx on a Toolbx-only host'
-  cmp distrobox.ini <(printf '# devdistrobox backend: toolbx\n[silverblue]\nimage=quay.io/toolbx/ubuntu-toolbox:24.04\n')
+  cmp toolbox.conf <(printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:24.04"\n')
 )
 status=0
 PATH="$work/toolbx-bin" "$binary" -- sh -c 'printf "%s\n" "$1"; exit 43' sh 'two words' > "$work/out" 2> "$work/err" || status=$?
@@ -594,9 +609,13 @@ PATH="$work/toolbx-bin" "$binary" -- sh -c 'printf "%s\n" "$1"; exit 43' sh 'two
 cmp "$work/out" <(printf 'two words\n') || fail 'Toolbx did not forward the argument or stdout'
 PATH="$work/toolbx-bin" "$binary" --backend toolbx stop
 [[ $(cat "$FAKE_STATE/toolbx-status") == Exited ]] || fail 'Toolbx stop did not target the container'
-mv distrobox.ini saved.ini
+mv toolbox.conf saved.conf
 PATH="$work/toolbx-bin" "$binary" -- /bin/true
-mv saved.ini distrobox.ini
+mv saved.conf toolbox.conf
+printf 'image = "localhost/duplicate"\n' >> toolbox.conf
+if PATH="$work/toolbx-bin" "$binary" rebuild 2> "$work/err"; then fail 'rebuild accepted duplicate TOML keys'; fi
+[[ $(cat "$FAKE_STATE/toolbx-status") == Up ]] || fail 'invalid Toolbx manifest removed the container'
+printf '[general]\nimage = "localhost/ubuntu"\n' > toolbox.conf
 touch "$FAKE_STATE/toolbx-no-image"
 if PATH="$work/toolbx-bin" "$binary" rebuild 2> "$work/err"; then fail 'rebuild accepted a missing local image'; fi
 [[ $(cat "$FAKE_STATE/toolbx-status") == Up ]] || fail 'rebuild removed the container with no image available'
