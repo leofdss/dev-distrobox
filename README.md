@@ -46,10 +46,14 @@ box init --backend toolbx
 ```
 
 Distrobox initialization creates `distrobox.ini` with
-`mcr.microsoft.com/devcontainers/base:ubuntu24.04`. Toolbx initialization
-creates `toolbox.conf` with `quay.io/toolbx/ubuntu-toolbox:24.04`.
-An explicit backend works before installing it. You can generate both files
-in the same directory. Init preserves each existing manifest.
+`mcr.microsoft.com/devcontainers/base:ubuntu26.04`. Toolbx initialization
+creates `toolbox.conf` with `quay.io/toolbx/ubuntu-toolbox:26.04`.
+The Dev Containers image contains `/home/vscode`. On hosts where `/home` is
+a symlink to `/var/home`, Toolbx needs the image's `/home` directory to be
+empty. [Toolbx image requirements](https://containertoolbx.org/doc/#requirements)
+
+An explicit backend works before installing it. You can generate both files in
+the same directory. Init preserves each existing manifest.
 
 Back in the host shell, run a single command inside the container or open
 the project in VS Code.
@@ -123,7 +127,7 @@ like this one. [Distrobox Assemble documentation](https://distrobox.it/usage/dis
 
 ```ini
 [my-project]
-image=mcr.microsoft.com/devcontainers/base:ubuntu24.04
+image=mcr.microsoft.com/devcontainers/base:ubuntu26.04
 ```
 
 ### Toolbx
@@ -138,7 +142,7 @@ configuration under `$XDG_CONFIG_HOME/containers`.
 
 ```toml
 [general]
-image = "quay.io/toolbx/ubuntu-toolbox:24.04"
+image = "quay.io/toolbx/ubuntu-toolbox:26.04"
 ```
 
 For a Toolbx project initialized by an older version, run
@@ -475,7 +479,7 @@ removes its test resources.
     cd "$work"
     trap '"$binary" --backend toolbx rm </dev/null; cd /; rm -rf -- "$work"' EXIT
     "$binary" init --backend toolbx
-    timeout 180 "$binary" -- sh -c '. /etc/os-release; test "$ID:$VERSION_ID" = ubuntu:24.04' </dev/null
+    timeout 180 "$binary" -- sh -c '. /etc/os-release; test "$ID:$VERSION_ID" = ubuntu:26.04' </dev/null
     "$binary" rebuild --dry-run
 )
 ```
