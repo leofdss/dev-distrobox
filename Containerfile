@@ -39,6 +39,14 @@ RUN curl -fsSLo /tmp/distrobox.tar.gz \
     && /tmp/distrobox-1.8.2.5/install --prefix /usr/local \
     && rm -rf /tmp/distrobox.tar.gz /tmp/distrobox-1.8.2.5
 
+RUN apt-get update \
+    && DEBIAN_FRONTEND=noninteractive apt-get install -y --no-install-recommends \
+        libcap2-bin libnss-myhostname \
+    && rm -rf /var/lib/apt/lists/* \
+    && printf '%%sudo ALL=(ALL:ALL) NOPASSWD: ALL\n' > /etc/sudoers.d/toolbx \
+    && chmod 0440 /etc/sudoers.d/toolbx
+LABEL com.github.containers.toolbox="true"
+
 COPY dev/setup-podman.sh /usr/local/sbin/setup-dev-podman
 COPY dev/podman /usr/local/bin/podman
 RUN chmod 755 /usr/local/sbin/setup-dev-podman /usr/local/bin/podman \
@@ -48,3 +56,8 @@ RUN chmod 755 /usr/local/sbin/setup-dev-podman /usr/local/bin/podman \
         '[engine]' 'cgroup_manager = "cgroupfs"' \
         '[network]' 'default_rootless_network_cmd = "slirp4netns"' \
         > /etc/containers/containers.conf.d/development.conf
+
+# VS Code's extension host needs the toolchain without shell startup files.
+RUN rustup component add rust-src \
+    && ln -s "$(rustup which cargo)" /usr/local/bin/cargo \
+    && ln -s "$(rustup which rustc)" /usr/local/bin/rustc

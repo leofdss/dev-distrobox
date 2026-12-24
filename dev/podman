@@ -1,9 +1,14 @@
 #!/bin/sh
 set -eu
 
-# Distrobox shares the graphical session runtime directory with the host.
-# Keep the nested Podman runtime files in a separate mount.
-if [ "$(id -u)" -ne 0 ]; then
+uid=$(id -u)
+if [ "$uid" -ne 0 ]; then
+    # Toolbx shares the host home and session runtime directory.
     export XDG_RUNTIME_DIR=/run/dev-distrobox-podman
+    if [ ! -d "$XDG_RUNTIME_DIR" ]; then
+        sudo -n /usr/local/sbin/setup-dev-podman "$uid"
+    fi
+    storage="$HOME/.local/share/devdistrobox/development-home/.local/share/toolbx-containers/storage"
+    exec /usr/bin/podman --root "$storage" "$@"
 fi
 exec /usr/bin/podman "$@"

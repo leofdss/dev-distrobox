@@ -40,8 +40,8 @@ Keep project rules and decisions in this repository.
   The `box code` command also uses VS Code.
 - Use the project directory name to select existing containers managed by the
   selected backend. Keep container state in the backend and its engine.
-- Develop in the repo's Distrobox environment. Follow the README to build the
-  image and start it with Distrobox Assemble or `box`. The development image
+- Develop in the repo's Toolbx environment. Follow the README to build the
+  image and start it with Toolbx or `box`. The development image
   includes VS Code.
 - Use Bash for shell commands. Run long, non-interactive commands in the foreground
   with a timeout and closed stdin. Keep interactive terminal sessions available for
