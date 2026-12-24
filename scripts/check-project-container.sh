@@ -508,9 +508,9 @@ refuse_command snapshot rm "$key"
 mkdir "$work/init" "$work/empty-bin"
 cd "$work/init"
 PATH="$work/empty-bin" "$binary" init --backend distrobox
-cmp distrobox.ini <(printf '# devdistrobox backend: distrobox\n[init]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu24.04\n')
+cmp distrobox.ini <(printf '# devdistrobox backend: distrobox\n[init]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu26.04\n')
 if PATH="$work/empty-bin" "$binary" init </dev/null 2> "$work/err"; then fail 'init overwrote a manifest'; fi
-cmp distrobox.ini <(printf '# devdistrobox backend: distrobox\n[init]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu24.04\n')
+cmp distrobox.ini <(printf '# devdistrobox backend: distrobox\n[init]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu26.04\n')
 
 status=0
 "$binary" edit vim > "$work/out" 2> "$work/err" || status=$?
@@ -576,14 +576,14 @@ mkdir "$work/selected"
 (
   cd "$work/selected"
   "$binary" init --backend toolbx
-  cmp toolbox.conf <(printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:24.04"\n')
+  cmp toolbox.conf <(printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:26.04"\n')
   [[ ! -e distrobox.ini ]] || fail 'Toolbx init wrote a Distrobox manifest'
   PATH="$work/toolbx-bin" "$binary" rebuild --dry-run > "$work/out"
   grep -Fq 'toolbox -y create --image quay.io/toolbx/' "$work/out" || fail 'saved Toolbx selection was ignored'
   "$binary" init --backend distrobox
   if "$binary" init --backend toolbx 2> "$work/err"; then fail 'init replaced toolbox.conf'; fi
-  cmp toolbox.conf <(printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:24.04"\n')
-  grep -Fxq 'image=mcr.microsoft.com/devcontainers/base:ubuntu24.04' distrobox.ini
+  cmp toolbox.conf <(printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:26.04"\n')
+  grep -Fxq 'image=mcr.microsoft.com/devcontainers/base:ubuntu26.04' distrobox.ini
   PATH="$work/toolbx-bin" "$binary" rebuild --dry-run > "$work/out"
   grep -Fq 'podman create' "$work/out" || fail 'Distrobox was not preferred with both manifests'
   PATH="$work/toolbx-bin" "$binary" --backend toolbx rebuild --dry-run > "$work/out"
@@ -601,7 +601,7 @@ mkdir "$work/silverblue"
   printf 'invalid\n\n' | PATH="$work/toolbx-bin" "$binary" init 2> "$work/err"
   grep -Fq 'Enter distrobox or toolbx.' "$work/err" || fail 'init did not repeat an invalid prompt'
   grep -Fq '[toolbx]' "$work/err" || fail 'init did not suggest Toolbx on a Toolbx-only host'
-  cmp toolbox.conf <(printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:24.04"\n')
+  cmp toolbox.conf <(printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:26.04"\n')
 )
 status=0
 PATH="$work/toolbx-bin" "$binary" -- sh -c 'printf "%s\n" "$1"; exit 43' sh 'two words' > "$work/out" 2> "$work/err" || status=$?

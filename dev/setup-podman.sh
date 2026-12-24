@@ -1,7 +1,7 @@
 #!/bin/sh
 set -eu
 
-uid=$(stat -c %u "$HOME")
+uid=$1
 user=$(id -nu "$uid")
 
 # The outer rootless namespace splits its mappings around the invoking user.

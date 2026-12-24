@@ -103,10 +103,10 @@ fn legacy_backend(path: &Path) -> io::Result<Option<Backend>> {
 fn default_manifest(name: &str, backend: Backend) -> String {
     match backend {
         Backend::Distrobox => format!(
-            "{BACKEND_HEADER}distrobox\n[{name}]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu24.04\n"
+            "{BACKEND_HEADER}distrobox\n[{name}]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu26.04\n"
         ),
         Backend::Toolbx => {
-            "[general]\nimage = \"quay.io/toolbx/ubuntu-toolbox:24.04\"\n".to_owned()
+            "[general]\nimage = \"quay.io/toolbx/ubuntu-toolbox:26.04\"\n".to_owned()
         }
     }
 }
@@ -133,6 +133,22 @@ fn validate_name(name: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
+    #[test]
+    fn distrobox_manifest_defaults_to_ubuntu_26_04() {
+        assert_eq!(
+            default_manifest("project", Backend::Distrobox),
+            "# devdistrobox backend: distrobox\n[project]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu26.04\n"
+        );
+    }
+
+    #[test]
+    fn toolbx_manifest_defaults_to_ubuntu_26_04() {
+        assert_eq!(
+            default_manifest("project", Backend::Toolbx),
+            "[general]\nimage = \"quay.io/toolbx/ubuntu-toolbox:26.04\"\n"
+        );
+    }
+
     #[test]
     fn accepts_engine_name_characters() {
         assert!(validate_name("project_1.test-dev").is_ok());

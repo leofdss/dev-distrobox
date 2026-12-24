@@ -46,10 +46,14 @@ box init --backend toolbx
 ```
 
 Distrobox initialization creates `distrobox.ini` with
-`mcr.microsoft.com/devcontainers/base:ubuntu24.04`. Toolbx initialization
-creates `toolbox.conf` with `quay.io/toolbx/ubuntu-toolbox:24.04`.
-An explicit backend works before installing it. You can generate both files
-in the same directory. Init preserves each existing manifest.
+`mcr.microsoft.com/devcontainers/base:ubuntu26.04`. Toolbx initialization
+creates `toolbox.conf` with `quay.io/toolbx/ubuntu-toolbox:26.04`.
+The Dev Containers image contains `/home/vscode`. On hosts where `/home` is
+a symlink to `/var/home`, Toolbx needs the image's `/home` directory to be
+empty. [Toolbx image requirements](https://containertoolbx.org/doc/#requirements)
+
+An explicit backend works before installing it. You can generate both files in
+the same directory. Init preserves each existing manifest.
 
 Back in the host shell, run a single command inside the container or open
 the project in VS Code.
@@ -123,7 +127,7 @@ like this one. [Distrobox Assemble documentation](https://distrobox.it/usage/dis
 
 ```ini
 [my-project]
-image=mcr.microsoft.com/devcontainers/base:ubuntu24.04
+image=mcr.microsoft.com/devcontainers/base:ubuntu26.04
 ```
 
 ### Toolbx
@@ -138,7 +142,7 @@ configuration under `$XDG_CONFIG_HOME/containers`.
 
 ```toml
 [general]
-image = "quay.io/toolbx/ubuntu-toolbox:24.04"
+image = "quay.io/toolbx/ubuntu-toolbox:26.04"
 ```
 
 For a Toolbx project initialized by an older version, run
@@ -323,95 +327,50 @@ flowchart TD
 
 ## Develop
 
-Use a Linux x86-64 or ARM64 host with rootless Podman and Distrobox. This setup
-was tested with Distrobox 1.8.2.5. The image includes VS Code, Distrobox, Podman, the pinned Rust
-toolchain and the release cross-compilers. Run these commands from a checkout
-named `dev-distrobox` to match the section in [distrobox.ini](distrobox.ini).
-
-Build the image before creating the container. Podman reads the
-[Containerfile](Containerfile) and tags the resulting image with the local name
-used by `image=` in `distrobox.ini`. Both workflows below use that same image.
+Use a Linux x86-64 or ARM64 host with rootless Podman and Toolbx.
+The development image includes VS Code, Distrobox, Podman, the pinned Rust
+toolchain and the release cross-compilers. Build it from the checkout using the
+local image name in [toolbox.conf](toolbox.conf).
 
 ```bash
-export DBX_CONTAINER_MANAGER=podman
-timeout 600 podman build --tag localhost/dev-distrobox-dev:local . </dev/null
+timeout 600 podman build --tag localhost/dev-distrobox-toolbx:local . </dev/null
 ```
 
-### Use Distrobox directly
-
-In the same shell, create the container and enter it.
+Run `box` from a checkout named `dev-distrobox` to create or enter the
+development container. To use Toolbx directly, create it once and enter it from
+the checkout.
 
 ```bash
-distrobox assemble create --file distrobox.ini --name dev-distrobox
-distrobox enter dev-distrobox
+toolbox create --image localhost/dev-distrobox-toolbx:local dev-distrobox
+toolbox enter dev-distrobox
 ```
 
-On later visits, run `distrobox enter dev-distrobox` from the checkout with
-Podman selected. The manifest, image and container work with Distrobox alone.
-
-### Use `box`
-
-With [`box` installed](#install), run it in the same shell. It enters the
-existing `dev-distrobox` container or creates it from `distrobox.ini` on first use.
+Toolbx shares your host home and opens in the current directory. The development
+image keeps nested Podman storage under
+`~/.local/share/devdistrobox/development-home/.local/share/toolbx-containers`.
+Use the development VS Code profile from the checkout in a graphical session.
 
 ```bash
-box
+profile="$HOME/.local/share/devdistrobox/development-home"
+box -- env -u VSCODE_IPC_HOOK_CLI code --user-data-dir "$profile/.config/Code" --extensions-dir "$profile/.vscode/extensions" .
 ```
 
-### Development architecture
-
-```mermaid
-flowchart TD
-    subgraph host["Linux host"]
-        checkout["Dev Distrobox checkout<br/>Containerfile and distrobox.ini"]
-        hostBox["box"]
-        hostDistrobox["Distrobox"]
-        hostPodman["Rootless Podman"]
-        image["Local development image"]
-        checkout -->|distrobox.ini| hostBox
-        checkout -->|podman build| image
-        hostBox --> hostDistrobox --> hostPodman
-    end
-
-    subgraph dev["Development container"]
-        editor["VS Code"]
-        tools["Rust toolchain, Git and cross-compilers"]
-        nestedBox["box built from the checkout"]
-        nestedDistrobox["Distrobox"]
-        nestedPodman["Nested rootless Podman"]
-        nestedBox --> nestedDistrobox --> nestedPodman
-    end
-
-    image -->|image for| dev
-    hostPodman -->|starts| dev
-    checkout -.->|shared files| dev
-    hostBox -.->|box -- code .| editor
-    nestedPodman -->|starts| project["Second project's container"]
-```
-
-The container opens in the checkout. It uses
-`~/.local/share/devdistrobox/development-home` for editor settings and nested
-Podman storage. Run this command from the checkout in a graphical Linux
-session to open the VS Code installed in the container.
+Install Rust Analyzer in that profile with the following command.
+The development image provides the pinned Cargo and rustc on the default
+`PATH` and includes `rust-src` for standard library navigation.
 
 ```bash
-box -- env -u VSCODE_IPC_HOOK_CLI code .
+profile="$HOME/.local/share/devdistrobox/development-home"
+box -- env -u VSCODE_IPC_HOOK_CLI code --user-data-dir "$profile/.config/Code" --extensions-dir "$profile/.vscode/extensions" --install-extension rust-lang.rust-analyzer
 ```
 
-Install Rust Analyzer in this editor with the following command.
+After changing the `Containerfile` or a file it copies, build the image again
+and run `box rebuild` to recreate the development container. The checkout,
+editor profile and nested Podman storage live in directories shared with the
+host.
 
-```bash
-box -- env -u VSCODE_IPC_HOOK_CLI code --install-extension rust-lang.rust-analyzer
-```
-
-After changing the `Containerfile` or a file it copies, rerun the image build.
-To apply a new image or a manifest change, recreate the container with
-`box rebuild` or, for the direct workflow,
-`distrobox assemble create --file distrobox.ini --name dev-distrobox --replace`.
-The checkout and editor profile persist across rebuilds.
-
-From the container shell, use the nested Podman and Distrobox to test the CLI
-against a second project's manifest.
+From the development container, use its nested Podman and Distrobox to test the
+CLI against a second project's manifest.
 
 ### Run checks
 
@@ -475,7 +434,7 @@ removes its test resources.
     cd "$work"
     trap '"$binary" --backend toolbx rm </dev/null; cd /; rm -rf -- "$work"' EXIT
     "$binary" init --backend toolbx
-    timeout 180 "$binary" -- sh -c '. /etc/os-release; test "$ID:$VERSION_ID" = ubuntu:24.04' </dev/null
+    timeout 180 "$binary" -- sh -c '. /etc/os-release; test "$ID:$VERSION_ID" = ubuntu:26.04' </dev/null
     "$binary" rebuild --dry-run
 )
 ```
