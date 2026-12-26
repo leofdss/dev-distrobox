@@ -1,5 +1,5 @@
 use super::command::{Operation, parse_backend, parse_operation};
-use crate::{containers::Backend, project::Project, snapshots, vscode};
+use crate::{containers::Backend, preflight, project::Project, snapshots, vscode};
 use std::{
     env,
     ffi::OsString,
@@ -100,6 +100,9 @@ fn dispatch(operation: Operation<'_>, preferred: Option<Backend>) -> io::Result<
             dry_run,
             dry_run.then_some(selection_line.as_str()),
         ),
+        Operation::Preflight(devices) => {
+            preflight::run(selection, manifest.as_deref(), &project, backend, devices)
+        }
         Operation::Snapshot => {
             println!("{}", snapshots::save(backend, &project)?);
             Ok(ExitCode::SUCCESS)

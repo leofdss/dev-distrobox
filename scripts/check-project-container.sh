@@ -100,6 +100,101 @@ project() {
   cd "$work/$1"
   printf '[%s]\nimage=alpine\n' "${PWD##*/}" > distrobox.ini
 }
+host_accelerators() {
+  local intel_gpu=false amd_gpu=false nvidia_gpu=false other_gpu=false found_gpu=false
+  local nvidia_drm=false nvidia_integration=false
+  local intel_npu=false amd_npu=false other_npu=false found_npu=false
+  local card accel base vendor driver
+  for card in /sys/class/drm/card[0-9]*; do
+    [[ -d "$card" ]] || continue
+    base=${card##*/}
+    [[ "$base" =~ ^card[0-9]+$ ]] || continue
+    vendor=$(cat "$card/device/vendor" 2>/dev/null || true)
+    [[ -n "$vendor" ]] || continue
+    found_gpu=true
+    driver=$(basename "$(readlink -f "$card/device/driver" 2>/dev/null)" 2>/dev/null || true)
+    case "$vendor" in
+      0x8086) intel_gpu=true ;;
+      0x1002) amd_gpu=true ;;
+      0x10de)
+        nvidia_gpu=true
+        if [[ "$driver" == nouveau ]]; then nvidia_drm=true; else nvidia_integration=true; fi ;;
+      *) other_gpu=true ;;
+    esac
+  done
+  if ! $found_gpu; then
+    if [[ -e /dev/kfd ]]; then amd_gpu=true
+    elif [[ -e /dev/dri && ! -e /dev/nvidiactl && ! -e /sys/module/nvidia ]]; then other_gpu=true
+    fi
+  fi
+  if [[ -e /dev/nvidiactl || -e /sys/module/nvidia ]]; then
+    nvidia_gpu=true
+    nvidia_integration=true
+  fi
+  for accel in /sys/class/accel/accel[0-9]*; do
+    [[ -d "$accel" ]] || continue
+    base=${accel##*/}
+    [[ "$base" =~ ^accel[0-9]+$ ]] || continue
+    vendor=$(cat "$accel/device/vendor" 2>/dev/null || true)
+    driver=$(basename "$(readlink -f "$accel/device/driver" 2>/dev/null)" 2>/dev/null || true)
+    found_npu=true
+    case "$driver:$vendor" in
+      intel_vpu:*|*:0x8086) intel_npu=true ;;
+      amdxdna:*|*:0x1002|*:0x1022) amd_npu=true ;;
+      *) other_npu=true ;;
+    esac
+  done
+  if ! $found_npu && [[ -e /dev/accel ]]; then other_npu=true; fi
+  local names=()
+  $intel_gpu && names+=('Intel GPU')
+  $amd_gpu && names+=('AMD GPU')
+  $nvidia_gpu && names+=('NVIDIA GPU')
+  $other_gpu && names+=('GPU')
+  $intel_npu && names+=('Intel NPU')
+  $amd_npu && names+=('AMD NPU')
+  $other_npu && names+=('NPU')
+  ACCEL_SUMMARY=''
+  local name
+  for name in "${names[@]}"; do
+    if [[ -n "$ACCEL_SUMMARY" ]]; then ACCEL_SUMMARY+=', '; fi
+    ACCEL_SUMMARY+=$name
+  done
+  ACCEL_NVIDIA=$nvidia_integration
+  ACCEL_DRI=false
+  if [[ -e /dev/dri ]] && { $intel_gpu || $amd_gpu || $other_gpu || $nvidia_drm; }; then ACCEL_DRI=true; fi
+  ACCEL_KFD=false
+  if [[ -e /dev/kfd ]] && $amd_gpu; then ACCEL_KFD=true; fi
+  ACCEL_ACCEL=false
+  if [[ -e /dev/accel ]] && { $intel_npu || $amd_npu || $other_npu; }; then ACCEL_ACCEL=true; fi
+}
+expected_distrobox_init() {
+  local name=$1
+  host_accelerators
+  printf '# devdistrobox backend: distrobox\n[%s]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu26.04\n' "$name"
+  if [[ -n "$ACCEL_SUMMARY" ]]; then
+    printf '# Detected accelerators: %s.\n' "$ACCEL_SUMMARY"
+  fi
+  if $ACCEL_NVIDIA; then printf 'nvidia=true\n'; fi
+  local flags=()
+  $ACCEL_DRI && flags+=('--device /dev/dri')
+  $ACCEL_KFD && flags+=('--device /dev/kfd')
+  $ACCEL_ACCEL && flags+=('--device /dev/accel')
+  if (( ${#flags[@]} )); then
+    local IFS=' '
+    printf 'additional_flags="%s"\n' "${flags[*]}"
+  fi
+}
+expected_toolbx_init() {
+  host_accelerators
+  if [[ -n "$ACCEL_SUMMARY" ]]; then
+    printf '# Detected accelerators: %s.\n' "$ACCEL_SUMMARY"
+    printf '# Toolbx exposes host devices through /dev; no manifest flags are needed.\n'
+    if $ACCEL_NVIDIA; then
+      printf '# Toolbx integrates host NVIDIA drivers automatically (0.0.99.6+).\n'
+    fi
+  fi
+  printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:26.04"\n'
+}
 reject() {
   if "$binary" > "$work/out" 2> "$work/err"; then fail 'expected refusal'; fi
 }
@@ -472,13 +567,15 @@ status=0
 
 project status-and-preview
 before=$(mutations)
-[[ $("$binary" status) == $'status-and-preview\tpodman\tmissing' ]] || fail 'status for a missing container'
-[[ $(DBX_CONTAINER_MANAGER=docker "$binary" status) == $'status-and-preview\tdocker\tmissing' ]] || fail 'status selected the wrong engine'
+selection='backend: distrobox (manifest distrobox.ini; automatic selection: distrobox is available on PATH)'
+[[ $("$binary" status) == $'status-and-preview\tpodman\tmissing\n'"$selection" ]] || fail 'status for a missing container'
+[[ $(DBX_CONTAINER_MANAGER=docker "$binary" status) == $'status-and-preview\tdocker\tmissing\n'"$selection" ]] || fail 'status selected the wrong engine'
 "$binary" rebuild --dry-run > "$work/plan"
+grep -Fxq "$selection" "$work/plan" || fail 'preview omitted backend selection reason'
 grep -Fxq -- '--name "status-and-preview"' "$work/plan" || fail 'rebuild preview did not print the create plan'
 [[ $(mutations) == "$before" ]] || fail 'status or preview created a container'
 printf 'Up 3 seconds\n' > "$FAKE_STATE/status-and-preview.container"
-[[ $("$binary" status) == $'status-and-preview\tpodman\tUp 3 seconds' ]] || fail 'status for an existing container'
+[[ $("$binary" status) == $'status-and-preview\tpodman\tUp 3 seconds\n'"$selection" ]] || fail 'status for an existing container'
 "$binary" rebuild --dry-run > "$work/plan"
 [[ $(mutations) == "$before" ]] || fail 'preview replaced the existing container'
 [[ $(cat "$FAKE_STATE/status-and-preview.container") == 'Up 3 seconds' ]] || fail 'preview changed container state'
@@ -507,10 +604,21 @@ refuse_command snapshot rm "$key"
 # Init works with no backend on PATH and preserves an existing manifest.
 mkdir "$work/init" "$work/empty-bin"
 cd "$work/init"
-PATH="$work/empty-bin" "$binary" init --backend distrobox
-cmp distrobox.ini <(printf '# devdistrobox backend: distrobox\n[init]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu26.04\n')
+PATH="$work/empty-bin" "$binary" init --backend distrobox > "$work/out" 2> "$work/err"
+cmp distrobox.ini <(expected_distrobox_init init)
+grep -Fq 'Created distrobox.ini for backend distrobox (distrobox is unavailable on PATH).' "$work/out" || fail 'init did not report unavailable backend'
+grep -Fq 'warning: distrobox is unavailable on PATH' "$work/err" || fail 'missing unavailable backend warning'
+if grep -Fq 'box init --backend toolbx' "$work/err"; then fail 'offered Toolbx without an installed executable'; fi
 if PATH="$work/empty-bin" "$binary" init </dev/null 2> "$work/err"; then fail 'init overwrote a manifest'; fi
-cmp distrobox.ini <(printf '# devdistrobox backend: distrobox\n[init]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu26.04\n')
+cmp distrobox.ini <(expected_distrobox_init init)
+mkdir "$work/init-installed"
+(
+  cd "$work/init-installed"
+  PATH="$work/bin" "$binary" init --backend distrobox > "$work/out" 2> "$work/err"
+  cmp distrobox.ini <(expected_distrobox_init init-installed)
+  grep -Fq 'Created distrobox.ini for backend distrobox (distrobox is available on PATH).' "$work/out" || fail 'init did not report installed backend'
+  [[ ! -s "$work/err" ]] || fail 'installed backend init warned'
+)
 
 status=0
 "$binary" edit vim > "$work/out" 2> "$work/err" || status=$?
@@ -534,6 +642,11 @@ case "$1" in
     [[ "$2 $3 $4" == "--container toolbx-project --" ]]
     printf 'Up\n' > "$FAKE_STATE/toolbx-status"
     shift 4
+    if [[ "${1:-} ${2:-}" == "sh -c" ]]; then
+      path="${@: -1}"
+      override="$FAKE_STATE/container-device${path//\//_}"
+      if [[ -f "$override" ]]; then cat "$override"; exit 0; fi
+    fi
     exec "$@" ;;
   *) exit 9 ;;
 esac
@@ -543,6 +656,10 @@ cat > "$work/toolbx-bin/podman" <<'FAKE'
 set -euo pipefail
 case "$1" in
   ps)
+    if [[ -e "$FAKE_STATE/engine-readonly" ]]; then
+      printf 'chmod /run/user/1000/libpod: read-only file system\n' >&2
+      exit 125
+    fi
     [[ "$2 $3 $4 $5 $6" == "--all --no-trunc --filter label=com.github.containers.toolbox=true --format" ]]
     printf 'toolbx-project-other\tfake-other-id\tUp\n'
     if [[ -f "$FAKE_STATE/toolbx-status" ]]; then
@@ -560,39 +677,75 @@ case "$1" in
 esac
 FAKE
 chmod +x "$work/toolbx-bin/toolbox" "$work/toolbx-bin/podman"
+mkdir "$work/init-toolbx"
+(
+  cd "$work/init-toolbx"
+  PATH="$work/toolbx-bin" "$binary" init --backend toolbx > "$work/out" 2> "$work/err"
+  cmp toolbox.conf <(expected_toolbx_init)
+  grep -Fq 'Created toolbox.conf for backend toolbx (toolbox is available on PATH).' "$work/out" || fail 'Toolbx init did not report installed backend'
+  [[ ! -s "$work/err" ]] || fail 'installed Toolbx init warned'
+)
 project toolbx-project
 printf '[toolbx-project]\nimage=localhost/ubuntu\n' > distrobox.ini
 PATH="$work/toolbx-bin" "$binary" rebuild --dry-run > "$work/out"
 grep -Fq 'podman create' "$work/out" || fail 'Distrobox did not take priority'
 PATH="$work/toolbx-bin" "$binary" --backend toolbx rebuild --dry-run > "$work/out"
-cmp "$work/out" <(printf 'toolbox -y create --image localhost/ubuntu toolbx-project\n')
+cmp "$work/out" <(printf 'backend: toolbx (manifest distrobox.ini; explicit --backend toolbx)\ntoolbox -y create --image localhost/ubuntu toolbx-project\n')
 # A local Toolbx manifest takes precedence over the legacy INI image.
 printf '[toolbx-project]\nimage=alpine\n' > distrobox.ini
 printf '[general]\nimage = "localhost/ubuntu"\n' > toolbox.conf
 PATH="$work/toolbx-bin" "$binary" --backend toolbx rebuild --dry-run > "$work/out"
-cmp "$work/out" <(printf 'toolbox -y create --image localhost/ubuntu toolbx-project\n')
+cmp "$work/out" <(printf 'backend: toolbx (manifest toolbox.conf; explicit --backend toolbx)\ntoolbox -y create --image localhost/ubuntu toolbx-project\n')
 [[ ! -e "$FAKE_STATE/toolbx-status" ]] || fail 'Toolbx dry run created a container'
 mkdir "$work/selected"
 (
   cd "$work/selected"
   "$binary" init --backend toolbx
-  cmp toolbox.conf <(printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:26.04"\n')
+  cmp toolbox.conf <(expected_toolbx_init)
   [[ ! -e distrobox.ini ]] || fail 'Toolbx init wrote a Distrobox manifest'
   PATH="$work/toolbx-bin" "$binary" rebuild --dry-run > "$work/out"
+  grep -Fxq 'backend: toolbx (manifest toolbox.conf; manifest selects Toolbx)' "$work/out" || fail 'saved Toolbx selection reason was not reported'
   grep -Fq 'toolbox -y create --image quay.io/toolbx/' "$work/out" || fail 'saved Toolbx selection was ignored'
   "$binary" init --backend distrobox
   if "$binary" init --backend toolbx 2> "$work/err"; then fail 'init replaced toolbox.conf'; fi
-  cmp toolbox.conf <(printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:26.04"\n')
+  cmp toolbox.conf <(expected_toolbx_init)
   grep -Fxq 'image=mcr.microsoft.com/devcontainers/base:ubuntu26.04' distrobox.ini
   PATH="$work/toolbx-bin" "$binary" rebuild --dry-run > "$work/out"
+  grep -Fxq 'backend: distrobox (manifest distrobox.ini; automatic selection: distrobox is available on PATH)' "$work/out" || fail 'automatic selection did not explain the winning manifest'
   grep -Fq 'podman create' "$work/out" || fail 'Distrobox was not preferred with both manifests'
   PATH="$work/toolbx-bin" "$binary" --backend toolbx rebuild --dry-run > "$work/out"
+  grep -Fxq 'backend: toolbx (manifest toolbox.conf; explicit --backend toolbx)' "$work/out" || fail 'explicit selection did not display the Toolbx manifest'
   grep -Fq 'toolbox -y create --image quay.io/toolbx/' "$work/out" || fail 'explicit selection did not override the manifest'
   printf '# devdistrobox backend: toolbx\n[selected]\nimage=localhost/legacy\n' > distrobox.ini
   PATH="$work/toolbx-bin" "$binary" rebuild --dry-run > "$work/out"
+  grep -Fxq 'backend: toolbx (manifest toolbox.conf; legacy backend comment in distrobox.ini selects Toolbx)' "$work/out" || fail 'legacy selection reason was not reported'
   grep -Fq 'toolbox -y create --image quay.io/toolbx/' "$work/out" || fail 'leftover legacy manifest changed the backend'
 )
 rm "$work/toolbx-bin/distrobox"
+mkdir "$work/missing-backend"
+(
+  cd "$work/missing-backend"
+  PATH="$work/toolbx-bin" "$binary" init --backend distrobox > "$work/out" 2> "$work/err"
+  cmp distrobox.ini <(expected_distrobox_init missing-backend)
+  grep -Fq 'Created distrobox.ini for backend distrobox (distrobox is unavailable on PATH).' "$work/out" || fail 'init did not report missing explicit backend'
+  grep -Fq 'warning: distrobox is unavailable on PATH' "$work/err" || fail 'missing explicit backend warning'
+  grep -Fq 'box init --backend toolbx' "$work/err" || fail 'missing available Toolbx init command'
+  status=0
+  PATH="$work/toolbx-bin" "$binary" --backend distrobox rebuild --dry-run > "$work/out" 2> "$work/err" || status=$?
+  [[ $status != 0 && ! -s "$work/out" ]] || fail 'missing Distrobox dry run succeeded or switched backend'
+  grep -Fq 'distrobox is unavailable on PATH' "$work/err" || fail 'missing Distrobox error did not name executable'
+  grep -Fq 'Toolbx is available (toolbox)' "$work/err" || fail 'missing Distrobox error did not name Toolbx alternative'
+  grep -Fq 'use --backend toolbx' "$work/err" || fail 'missing Distrobox error did not offer Toolbx flag'
+)
+mkdir "$work/two-manifests"
+(
+  cd "$work/two-manifests"
+  printf '# devdistrobox backend: distrobox\n[two-manifests]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu26.04\n' > distrobox.ini
+  printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:26.04"\n' > toolbox.conf
+  PATH="$work/toolbx-bin" "$binary" rebuild --dry-run > "$work/out"
+  grep -Fxq 'backend: toolbx (manifest toolbox.conf; automatic fallback: distrobox is unavailable on PATH)' "$work/out" || fail 'automatic fallback did not report unavailable Distrobox'
+  grep -Fxq 'toolbox -y create --image quay.io/toolbx/ubuntu-toolbox:26.04 two-manifests' "$work/out" || fail 'automatic fallback preview command changed'
+)
 mkdir "$work/silverblue"
 (
   cd "$work/silverblue"
@@ -601,7 +754,7 @@ mkdir "$work/silverblue"
   printf 'invalid\n\n' | PATH="$work/toolbx-bin" "$binary" init 2> "$work/err"
   grep -Fq 'Enter distrobox or toolbx.' "$work/err" || fail 'init did not repeat an invalid prompt'
   grep -Fq '[toolbx]' "$work/err" || fail 'init did not suggest Toolbx on a Toolbx-only host'
-  cmp toolbox.conf <(printf '[general]\nimage = "quay.io/toolbx/ubuntu-toolbox:26.04"\n')
+  cmp toolbox.conf <(expected_toolbx_init)
 )
 status=0
 PATH="$work/toolbx-bin" "$binary" -- sh -c 'printf "%s\n" "$1"; exit 43' sh 'two words' > "$work/out" 2> "$work/err" || status=$?
@@ -622,7 +775,73 @@ if PATH="$work/toolbx-bin" "$binary" rebuild 2> "$work/err"; then fail 'rebuild 
 rm "$FAKE_STATE/toolbx-no-image"
 PATH="$work/toolbx-bin" "$binary" rebuild
 [[ $(cat "$FAKE_STATE/toolbx-status") == Created ]] || fail 'Toolbx rebuild did not replace the container'
+printf 'Up\n' > "$FAKE_STATE/toolbx-status"
+preflight_ok="$work/preflight-ok-device"
+preflight_missing="$work/preflight-missing-device"
+preflight_denied="$work/preflight-denied-device"
+printf device > "$preflight_ok"
+printf device > "$preflight_missing"
+printf device > "$preflight_denied"
+chmod 0644 "$preflight_ok" "$preflight_missing" "$preflight_denied"
+printf 'present open ok\n' > "$FAKE_STATE/container-device${preflight_ok//\//_}"
+printf 'missing\n' > "$FAKE_STATE/container-device${preflight_missing//\//_}"
+printf 'present open failed: Permission denied\n' > "$FAKE_STATE/container-device${preflight_denied//\//_}"
+status=0
+PATH="$work/toolbx-bin" "$binary" --backend toolbx preflight "$preflight_missing" "$preflight_denied" "$preflight_ok" > "$work/out" 2> "$work/err" || status=$?
+[[ $status == 1 ]] || fail 'preflight did not fail for inaccessible devices'
+grep -Fq 'backend: toolbx (manifest toolbox.conf; explicit --backend toolbx)' "$work/out" || fail 'preflight omitted backend selection'
+grep -Fq 'engine: podman' "$work/out" || fail 'preflight omitted engine name'
+grep -Fq 'engine access (podman): ok' "$work/out" || fail 'preflight omitted engine access'
+grep -Fq 'container toolbx-project: Up' "$work/out" || fail 'preflight omitted container status'
+grep -Fq "device $preflight_missing: host present, open ok; container missing (container cannot see this path)" "$work/out" || fail 'preflight did not report a missing container device'
+grep -Fq "device $preflight_denied: host present, open ok; container present, open failed: Permission denied" "$work/out" || fail 'preflight did not report a rejected container open'
+grep -Fq "device $preflight_ok: host present, open ok; container present, open ok" "$work/out" || fail 'preflight did not report an accessible device'
+preflight_host_denied="$work/preflight-host-denied-device"
+printf device > "$preflight_host_denied"
+chmod 000 "$preflight_host_denied"
+if [[ ! -r "$preflight_host_denied" ]]; then
+  status=0
+  PATH="$work/toolbx-bin" "$binary" --backend toolbx preflight "$preflight_host_denied" > "$work/out" 2> "$work/err" || status=$?
+  [[ $status == 1 ]] || fail 'preflight did not fail for a rejected host open'
+  grep -Fq "device $preflight_host_denied: host present, open failed:" "$work/out" || fail 'preflight did not report a rejected host open separately'
+fi
+chmod 0644 "$preflight_host_denied"
+PATH="$work/toolbx-bin" "$binary" --backend toolbx preflight "$preflight_ok" > "$work/out" 2> "$work/err"
+grep -Fq "device $preflight_ok: host present, open ok; container present, open ok" "$work/out" || fail 'preflight did not succeed for an accessible device'
+preflight_read_only="$work/preflight-read-only-device"
+printf device > "$preflight_read_only"
+chmod 0444 "$preflight_read_only"
+# Root pode abrir o arquivo com O_RDWR apesar das permissões. Nesse caso,
+# este cenário não consegue exercitar o bug e deve ser ignorado.
+if ! (exec 3<> "$preflight_read_only") 2>/dev/null; then
+  status=0
+  PATH="$work/toolbx-bin" "$binary" --backend toolbx preflight "$preflight_read_only" > "$work/out" 2> "$work/err" || status=$?
+  [[ $status == 1 ]] || fail 'preflight accepted a device without read-write access'
+  grep -Fq "device $preflight_read_only: host present, open failed:" "$work/out" || fail 'preflight did not reject read-only host access'
+  grep -Fq '; container present, open failed:' "$work/out" || fail 'preflight did not reject read-only container access'
+fi
+chmod 0644 "$preflight_read_only"
+touch "$FAKE_STATE/engine-readonly"
+status=0
+PATH="$work/toolbx-bin" "$binary" --backend toolbx status > "$work/out" 2> "$work/err" || status=$?
+[[ $status != 0 ]] || fail 'status hid a read-only runtime directory'
+grep -Fq 'container engine access failed: runtime directory is read-only' "$work/err" || fail 'status missed the engine-access diagnostic'
+grep -Fq 'chmod /run/user/1000/libpod: read-only file system' "$work/err" || fail 'status dropped the Podman error text'
+status=0
+PATH="$work/toolbx-bin" "$binary" --backend toolbx preflight "$preflight_ok" > "$work/out" 2> "$work/err" || status=$?
+[[ $status == 1 ]] || fail 'preflight did not report engine access failure'
+grep -Fq 'engine access (podman): failed' "$work/out" || fail 'preflight missed engine access failure'
+grep -Fq 'container engine access failed: runtime directory is read-only: chmod /run/user/1000/libpod: read-only file system' "$work/out" || fail 'preflight dropped the Podman error text'
+grep -Fq 'container toolbx-project: unknown' "$work/out" || fail 'preflight did not separate container state from engine access'
+grep -Fq "device $preflight_ok: host present, open ok; container unknown (engine access failed)" "$work/out" || fail 'preflight did not mark container device check unknown'
+rm "$FAKE_STATE/engine-readonly"
 PATH="$work/toolbx-bin" "$binary" rm
-[[ $(PATH="$work/toolbx-bin" "$binary" status) == $'toolbx-project\tpodman\tmissing' ]] || fail 'Toolbx status matched an unrelated container'
+[[ $(PATH="$work/toolbx-bin" "$binary" status) == $'toolbx-project\tpodman\tmissing\nbackend: toolbx (manifest toolbox.conf; automatic fallback: distrobox is unavailable on PATH)' ]] || fail 'Toolbx status matched an unrelated container'
+status=0
+PATH="$work/toolbx-bin" "$binary" --backend toolbx preflight "$preflight_ok" > "$work/out" 2> "$work/err" || status=$?
+[[ $status == 1 ]] || fail 'preflight succeeded for a missing container'
+grep -Fq 'engine access (podman): ok' "$work/out" || fail 'preflight lost engine access for a missing container'
+grep -Fq 'container toolbx-project: missing' "$work/out" || fail 'preflight did not report a missing container'
+grep -Fq "device $preflight_ok: host present, open ok; container not checked (container is missing)" "$work/out" || fail 'preflight did not skip devices for a missing container'
 
 printf 'Simulated project container checks passed.\n'

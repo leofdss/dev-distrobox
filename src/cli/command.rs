@@ -9,6 +9,7 @@ pub(super) enum Operation<'a> {
     Stop,
     Remove,
     Rebuild { dry_run: bool },
+    Preflight(&'a [OsString]),
     Snapshot,
     SnapshotList,
     SnapshotRemove(&'a OsStr),
@@ -41,6 +42,7 @@ pub(super) fn parse_operation(args: &[OsString]) -> Option<Operation<'_>> {
         [arg, option] if arg == "rebuild" && option == "--dry-run" => {
             Some(Operation::Rebuild { dry_run: true })
         }
+        [arg, rest @ ..] if arg == "preflight" => Some(Operation::Preflight(rest)),
         [arg] if arg == "snapshot" => Some(Operation::Snapshot),
         [arg, subcommand] if arg == "snapshot" && subcommand == "list" => {
             Some(Operation::SnapshotList)
@@ -114,6 +116,23 @@ mod tests {
     #[test]
     fn rejects_removed_edit_command() {
         assert_eq!(parse_operation(&["edit".into(), "vim".into()]), None);
+    }
+
+    #[test]
+    fn parses_preflight_device_paths() {
+        let args = [
+            "preflight".into(),
+            "/dev/dri/renderD128".into(),
+            "/dev/accel/accel0".into(),
+        ];
+        assert_eq!(
+            parse_operation(&args),
+            Some(Operation::Preflight(&args[1..]))
+        );
+        assert_eq!(
+            parse_operation(&["preflight".into()]),
+            Some(Operation::Preflight(&[]))
+        );
     }
 
     #[test]
