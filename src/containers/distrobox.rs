@@ -1,3 +1,4 @@
+use super::active_status;
 use crate::process::{capture, exit_code};
 use std::{
     ffi::OsString,
@@ -12,16 +13,11 @@ pub fn exists(name: &str) -> io::Result<bool> {
 }
 
 pub(super) fn state(name: &str) -> io::Result<Option<String>> {
-    let output = Command::new("distrobox")
-        .args(["list", "--no-color"])
-        .stderr(Stdio::inherit())
-        .output()?;
-    if !output.status.success() {
-        return Err(io::Error::other("distrobox list failed"));
-    }
-    let listing = std::str::from_utf8(&output.stdout)
-        .map_err(|_| io::Error::other("distrobox list returned invalid UTF-8"))?;
-    Ok(find_status(listing, name)?.map(str::to_owned))
+    let listing = capture(
+        Command::new("distrobox").args(["list", "--no-color"]),
+        "distrobox list",
+    )?;
+    Ok(find_status(&listing, name)?.map(str::to_owned))
 }
 
 fn find_status<'a>(listing: &'a str, name: &str) -> io::Result<Option<&'a str>> {
@@ -161,7 +157,12 @@ pub(super) fn enter_command(name: &str, command: Option<&[OsString]>) -> Command
     process
 }
 
-pub fn validate(manifest: &Path, name: &str, show_plan: bool) -> io::Result<ExitCode> {
+pub fn validate(
+    manifest: &Path,
+    name: &str,
+    show_plan: bool,
+    preview_context: Option<&str>,
+) -> io::Result<ExitCode> {
     let output = Command::new("distrobox")
         .args(["assemble", "create", "--dry-run", "--file"])
         .arg(manifest)
@@ -175,7 +176,11 @@ pub fn validate(manifest: &Path, name: &str, show_plan: bool) -> io::Result<Exit
         .map_err(|_| io::Error::other("distrobox returned an invalid create plan"))?;
     validate_create_plan(plan)?;
     if show_plan {
-        io::stdout().lock().write_all(plan.as_bytes())?;
+        let mut stdout = io::stdout().lock();
+        if let Some(context) = preview_context {
+            writeln!(stdout, "{context}")?;
+        }
+        stdout.write_all(plan.as_bytes())?;
     }
     Ok(ExitCode::SUCCESS)
 }
@@ -226,18 +231,6 @@ fn running(name: &str) -> io::Result<bool> {
     match state(name)? {
         Some(status) => active_status(&status),
         None => Ok(false),
-    }
-}
-
-fn active_status(status: &str) -> io::Result<bool> {
-    let status = status.to_ascii_lowercase();
-    let word = status.split_whitespace().next().unwrap_or("");
-    match word {
-        "up" | "running" => Ok(true),
-        "exited" | "stopped" | "created" | "configured" => Ok(false),
-        _ => Err(io::Error::other(
-            "unrecognized container status; refusing to assume it is stopped",
-        )),
     }
 }
 

@@ -1,11 +1,11 @@
-use crate::containers::Backend;
+use crate::{
+    containers::{BACKEND_HEADER, Backend, ConfiguredBackend},
+    hardware,
+};
 use std::ffi::OsStr;
 use std::fs::{self, File, OpenOptions};
 use std::io::{self, BufRead, BufReader, Write};
 use std::path::{Path, PathBuf};
-
-// A comment keeps generated manifests usable directly with Distrobox Assemble.
-const BACKEND_HEADER: &str = "# devdistrobox backend: ";
 
 #[derive(Debug)]
 pub struct Project {
@@ -45,7 +45,7 @@ impl Project {
         self.directory.join(name)
     }
 
-    pub fn configured_backend(&self) -> io::Result<Option<Backend>> {
+    pub fn configured_backend(&self) -> io::Result<Option<ConfiguredBackend>> {
         let distrobox = self.manifest_file(Backend::Distrobox);
         let has_distrobox = is_regular_file(&distrobox)?;
         let legacy_backend = if has_distrobox {
@@ -54,15 +54,39 @@ impl Project {
             None
         };
         if is_regular_file(&self.manifest_file(Backend::Toolbx))? {
+            if !has_distrobox {
+                return Ok(Some(ConfiguredBackend::Toolbx));
+            }
             // An old Toolbx manifest can stay in place after migration.
-            return Ok((!has_distrobox || legacy_backend == Some(Backend::Toolbx))
-                .then_some(Backend::Toolbx));
+            if legacy_backend == Some(Backend::Toolbx) {
+                return Ok(Some(ConfiguredBackend::LegacyToolbx));
+            }
+            return Ok(None);
         }
-        Ok(legacy_backend)
+        Ok(match legacy_backend {
+            Some(Backend::Distrobox) => Some(ConfiguredBackend::Distrobox),
+            Some(Backend::Toolbx) => Some(ConfiguredBackend::LegacyToolbx),
+            None => None,
+        })
+    }
+
+    pub fn manifest_for(&self, backend: Backend) -> io::Result<Option<PathBuf>> {
+        let configured = self.manifest_file(backend);
+        if is_regular_file(&configured)? {
+            return Ok(Some(configured));
+        }
+        if backend == Backend::Toolbx {
+            let legacy = self.manifest_file(Backend::Distrobox);
+            if is_regular_file(&legacy)? {
+                return Ok(Some(legacy));
+            }
+        }
+        Ok(None)
     }
 
     pub fn init_manifest(&self, backend: Backend) -> io::Result<()> {
         let path = self.manifest_file(backend);
+        let manifest = backend.default_manifest(self.name(), &hardware::detect());
         let mut file = OpenOptions::new()
             .write(true)
             .create_new(true)
@@ -70,7 +94,7 @@ impl Project {
             .map_err(|error| {
                 io::Error::new(error.kind(), format!("{}: {error}", path.display()))
             })?;
-        file.write_all(default_manifest(self.name(), backend).as_bytes())
+        file.write_all(manifest.as_bytes())
     }
 }
 
@@ -100,17 +124,6 @@ fn legacy_backend(path: &Path) -> io::Result<Option<Backend>> {
         .ok_or_else(|| invalid("invalid backend in distrobox.ini: expected distrobox or toolbx"))
 }
 
-fn default_manifest(name: &str, backend: Backend) -> String {
-    match backend {
-        Backend::Distrobox => format!(
-            "{BACKEND_HEADER}distrobox\n[{name}]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu26.04\n"
-        ),
-        Backend::Toolbx => {
-            "[general]\nimage = \"quay.io/toolbx/ubuntu-toolbox:26.04\"\n".to_owned()
-        }
-    }
-}
-
 fn invalid(message: &str) -> io::Error {
     io::Error::new(io::ErrorKind::InvalidInput, message)
 }
@@ -133,26 +146,12 @@ fn validate_name(name: &str) -> io::Result<()> {
 #[cfg(test)]
 mod tests {
     use super::*;
-    #[test]
-    fn distrobox_manifest_defaults_to_ubuntu_26_04() {
-        assert_eq!(
-            default_manifest("project", Backend::Distrobox),
-            "# devdistrobox backend: distrobox\n[project]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu26.04\n"
-        );
-    }
-
-    #[test]
-    fn toolbx_manifest_defaults_to_ubuntu_26_04() {
-        assert_eq!(
-            default_manifest("project", Backend::Toolbx),
-            "[general]\nimage = \"quay.io/toolbx/ubuntu-toolbox:26.04\"\n"
-        );
-    }
 
     #[test]
     fn accepts_engine_name_characters() {
         assert!(validate_name("project_1.test-dev").is_ok());
     }
+
     #[test]
     fn rejects_names_that_cannot_be_container_names() {
         for name in ["", "-project", "has space", "é", "../x", "a/b"] {

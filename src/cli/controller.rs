@@ -16,11 +16,12 @@ Commands:
   box                        Enter the project container, creating it from its manifest if needed.
   box -- <command> [args...]  Run a command in the project container.
   box init [--backend distrobox|toolbx]
-                             Write distrobox.ini or toolbox.conf for an Ubuntu container.
-  box status                 Print the container name, engine, and status.
+                             Write distrobox.ini or toolbox.conf for an Ubuntu container and report backend availability.
+  box status                 Print the container name, engine, status, and backend selection.
   box stop                   Stop the project container.
   box rm                     Remove the project container.
   box rebuild [--dry-run]    Recreate the project container or preview its creation plan.
+  box preflight [device...]  Check backend, engine access, and device paths on the host and in the container.
   box snapshot               Save the project container as a local image and print its key.
   box snapshot list          List the project snapshot keys.
   box snapshot rm <key>      Remove a local snapshot of the current project.
@@ -66,29 +67,39 @@ fn usage_error() -> ExitCode {
 
 fn dispatch(operation: Operation<'_>, preferred: Option<Backend>) -> io::Result<ExitCode> {
     let project = Project::from_directory(&env::current_dir()?)?;
-    if operation == Operation::Init {
+    if matches!(operation, Operation::Init) {
         let backend = match preferred {
             Some(backend) => backend,
             None => prompt_backend()?,
         };
         project.init_manifest(backend)?;
+        report_init(&project, backend)?;
         return Ok(ExitCode::SUCCESS);
     }
-    let preferred = match preferred {
-        Some(backend) => Some(backend),
-        None => project.configured_backend()?,
+    let configured = if preferred.is_none() {
+        project.configured_backend()?
+    } else {
+        None
     };
-    let backend = Backend::detect(preferred)?;
+    let selection = Backend::resolve(preferred, configured)?;
+    let backend = selection.backend();
+    let manifest = project.manifest_for(backend)?;
+    let selection_line = selection.describe(manifest.as_deref());
     match operation {
         Operation::Init => unreachable!("init handled before backend detection"),
         Operation::Enter(command) => backend.enter(&project, command),
         Operation::Status => {
             println!("{}", backend.status(project.name())?);
+            println!("{selection_line}");
             Ok(ExitCode::SUCCESS)
         }
         Operation::Stop => backend.stop(project.name()),
         Operation::Remove => backend.remove(project.name()),
-        Operation::Rebuild { dry_run } => backend.rebuild(&project, dry_run),
+        Operation::Rebuild { dry_run } => backend.rebuild(
+            &project,
+            dry_run,
+            dry_run.then_some(selection_line.as_str()),
+        ),
         Operation::Snapshot => {
             println!("{}", snapshots::save(backend, &project)?);
             Ok(ExitCode::SUCCESS)
@@ -107,6 +118,48 @@ fn dispatch(operation: Operation<'_>, preferred: Option<Backend>) -> io::Result<
 
         Operation::Code(editor) => vscode::open(backend, &project, editor),
     }
+}
+
+fn report_init(project: &Project, backend: Backend) -> io::Result<()> {
+    let manifest = project.manifest_file(backend);
+    let file = manifest
+        .file_name()
+        .unwrap_or(manifest.as_os_str())
+        .to_string_lossy();
+    let available = backend.is_available();
+    let availability = if available {
+        "available"
+    } else {
+        "unavailable"
+    };
+    writeln!(
+        io::stdout().lock(),
+        "Created {file} for backend {} ({} is {availability} on PATH).",
+        backend.name(),
+        backend.program()
+    )?;
+    if available {
+        return Ok(());
+    }
+    writeln!(
+        io::stderr().lock(),
+        "warning: {} is unavailable on PATH; the manifest can be used where it is installed.",
+        backend.program()
+    )?;
+    let alternative = match backend {
+        Backend::Distrobox => Backend::Toolbx,
+        Backend::Toolbx => Backend::Distrobox,
+    };
+    if alternative.is_available() {
+        writeln!(
+            io::stderr().lock(),
+            "{} ({}) is available; run `box init --backend {}` to create its manifest.",
+            alternative.label(),
+            alternative.program(),
+            alternative.name()
+        )?;
+    }
+    Ok(())
 }
 
 fn prompt_backend() -> io::Result<Backend> {

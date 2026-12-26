@@ -101,14 +101,19 @@ fn create_command(name: &str, image: &str) -> Command {
     command
 }
 
-pub(super) fn rebuild(project: &Project, dry_run: bool) -> io::Result<ExitCode> {
+pub(super) fn rebuild(
+    project: &Project,
+    dry_run: bool,
+    preview_context: Option<&str>,
+) -> io::Result<ExitCode> {
     let image = toolbx_manifest::read_image(project)?;
     let name = project.name();
     if dry_run {
-        writeln!(
-            io::stdout().lock(),
-            "toolbox -y create --image {image} {name}"
-        )?;
+        let mut stdout = io::stdout().lock();
+        if let Some(context) = preview_context {
+            writeln!(stdout, "{context}")?;
+        }
+        writeln!(stdout, "toolbox -y create --image {image} {name}")?;
         return Ok(ExitCode::SUCCESS);
     }
 
