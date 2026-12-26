@@ -567,12 +567,13 @@ To install the matching static binary on the host, run the following command.
 
 ## Release
 
-Develop on a branch and merge into `main`. Push `main` and a tag on the release
-commit matching the version in `Cargo.toml`. Run the manual **Release** workflow
-on GitHub Actions and enter the pushed tag. It fetches the locked dependencies,
-checks the tagged source and publishes the three binaries. A tag such as
-`v1.0.0-rc.2` publishes a GitHub pre-release. The default installer follows the
-latest stable release. [Release workflow](.github/workflows/release.yml).
+Develop on a branch and merge into `main`. Push `main` and a version tag on a
+commit reachable from `main` matching the version in `Cargo.toml`. Pushing the
+tag starts the **Release** workflow automatically; tags that are not on `main`
+or do not match the documented format are rejected. It fetches the locked
+dependencies, checks the tagged source and publishes the three binaries. A tag
+such as `v1.0.0-rc.2` publishes a GitHub pre-release. The default installer
+follows the latest stable release. [Release workflow](.github/workflows/release.yml).
 
 ## License
 

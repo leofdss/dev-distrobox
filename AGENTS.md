@@ -73,7 +73,8 @@ Keep project rules and decisions in this repository.
   compatible features and a major version for breaking changes once the public
   contract is stable. Mark breaking commits with `!` or a `BREAKING CHANGE:` footer.
 - Follow the release flow in the README. Match the `vX.Y.Z` tag to `Cargo.toml`.
-  Keep the build script usable outside GitHub and the GitHub release trigger manual.
+  Keep the build script usable outside GitHub and trigger the GitHub release
+  automatically when a version tag on `main` is pushed.
 
 ## Before handing off a change
 
