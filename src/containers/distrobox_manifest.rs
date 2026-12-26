@@ -1,4 +1,35 @@
+use crate::hardware::Accelerators;
 use std::{fs, io, path::Path};
+
+// A comment keeps generated manifests usable directly with Distrobox Assemble.
+pub(crate) const BACKEND_HEADER: &str = "# devdistrobox backend: ";
+
+pub(super) fn default_manifest(name: &str, accelerators: &Accelerators) -> String {
+    let mut manifest = format!(
+        "{BACKEND_HEADER}distrobox\n[{name}]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu26.04\n"
+    );
+    if let Some(summary) = accelerators.summary() {
+        manifest.push_str(&format!("# Detected accelerators: {summary}.\n"));
+    }
+    if accelerators.requires_nvidia_integration() {
+        // Distrobox's --nvidia support binds host NVIDIA user-space drivers
+        // into the container without needing a CDI setup.
+        manifest.push_str("nvidia=true\n");
+    }
+    let devices = accelerators.mapped_devices();
+    if !devices.is_empty() {
+        manifest.push_str("additional_flags=\"");
+        for (index, device) in devices.iter().enumerate() {
+            if index > 0 {
+                manifest.push(' ');
+            }
+            manifest.push_str("--device ");
+            manifest.push_str(device);
+        }
+        manifest.push_str("\"\n");
+    }
+    manifest
+}
 
 pub fn with_snapshot_image(file: &Path, name: &str, image: &str) -> io::Result<String> {
     let text = fs::read_to_string(file).map_err(|error| {
@@ -52,6 +83,93 @@ fn snapshot_manifest(text: &str, name: &str, image: &str) -> io::Result<String> 
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    const DISTROBOX_HEADER: &str = "# devdistrobox backend: distrobox\n[project]\nimage=mcr.microsoft.com/devcontainers/base:ubuntu26.04\n";
+
+    #[test]
+    fn manifest_defaults_to_ubuntu_26_04() {
+        assert_eq!(
+            default_manifest("project", &Accelerators::default()),
+            DISTROBOX_HEADER
+        );
+    }
+
+    #[test]
+    fn manifest_maps_detected_intel_gpu_and_npu() {
+        let accelerators = Accelerators {
+            intel_gpu: true,
+            intel_npu: true,
+            map_dri: true,
+            map_accel: true,
+            ..Accelerators::default()
+        };
+        assert_eq!(
+            default_manifest("project", &accelerators),
+            format!(
+                "{DISTROBOX_HEADER}# Detected accelerators: Intel GPU, Intel NPU.\nadditional_flags=\"--device /dev/dri --device /dev/accel\"\n"
+            )
+        );
+    }
+
+    #[test]
+    fn manifest_maps_amd_compute_device() {
+        let accelerators = Accelerators {
+            amd_gpu: true,
+            map_dri: true,
+            map_kfd: true,
+            ..Accelerators::default()
+        };
+        let manifest = default_manifest("project", &accelerators);
+        assert!(manifest.contains("additional_flags=\"--device /dev/dri --device /dev/kfd\"\n"));
+    }
+
+    #[test]
+    fn manifest_uses_nvidia_integration_without_drm_device() {
+        let accelerators = Accelerators {
+            nvidia_gpu: true,
+            nvidia_integration: true,
+            ..Accelerators::default()
+        };
+        assert_eq!(
+            default_manifest("project", &accelerators),
+            format!("{DISTROBOX_HEADER}# Detected accelerators: NVIDIA GPU.\nnvidia=true\n")
+        );
+    }
+
+    #[test]
+    fn manifest_combines_nvidia_with_other_accelerators() {
+        let accelerators = Accelerators {
+            intel_gpu: true,
+            nvidia_gpu: true,
+            intel_npu: true,
+            map_dri: true,
+            map_accel: true,
+            nvidia_integration: true,
+            ..Accelerators::default()
+        };
+        let manifest = default_manifest("project", &accelerators);
+        assert!(
+            manifest.contains(
+                "# Detected accelerators: Intel GPU, NVIDIA GPU, Intel NPU.\nnvidia=true\n"
+            )
+        );
+        assert!(manifest.contains("additional_flags=\"--device /dev/dri --device /dev/accel\"\n"));
+    }
+
+    #[test]
+    fn manifest_maps_nouveau_through_drm() {
+        let accelerators = Accelerators {
+            nvidia_gpu: true,
+            map_dri: true,
+            ..Accelerators::default()
+        };
+        assert_eq!(
+            default_manifest("project", &accelerators),
+            format!(
+                "{DISTROBOX_HEADER}# Detected accelerators: NVIDIA GPU.\nadditional_flags=\"--device /dev/dri\"\n"
+            )
+        );
+    }
 
     #[test]
     fn keeps_inherited_mounts_and_uses_the_snapshot_image() {

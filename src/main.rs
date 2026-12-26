@@ -1,5 +1,7 @@
 mod cli;
 mod containers;
+mod hardware;
+mod preflight;
 mod process;
 mod project;
 mod snapshots;

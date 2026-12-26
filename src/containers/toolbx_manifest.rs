@@ -1,6 +1,24 @@
 use super::Backend;
-use crate::project::Project;
+use crate::{hardware::Accelerators, project::Project};
 use std::{fs, io, path::Path};
+
+pub(super) fn default_manifest(accelerators: &Accelerators) -> String {
+    // Toolbx bind-mounts host /dev and handles NVIDIA userspace drivers itself,
+    // so its manifest only needs the image.
+    let mut manifest = String::new();
+    if let Some(summary) = accelerators.summary() {
+        manifest.push_str(&format!("# Detected accelerators: {summary}.\n"));
+        manifest.push_str(
+            "# Toolbx exposes host devices through /dev; no manifest flags are needed.\n",
+        );
+        if accelerators.requires_nvidia_integration() {
+            manifest
+                .push_str("# Toolbx integrates host NVIDIA drivers automatically (0.0.99.6+).\n");
+        }
+    }
+    manifest.push_str("[general]\nimage = \"quay.io/toolbx/ubuntu-toolbox:26.04\"\n");
+    manifest
+}
 
 pub(super) fn read_image(project: &Project) -> io::Result<String> {
     let file = project.manifest_file(Backend::Toolbx);
@@ -106,6 +124,42 @@ fn valid_image(reference: &str) -> bool {
 #[cfg(test)]
 mod tests {
     use super::*;
+
+    #[test]
+    fn manifest_defaults_to_ubuntu_26_04() {
+        assert_eq!(
+            default_manifest(&Accelerators::default()),
+            "[general]\nimage = \"quay.io/toolbx/ubuntu-toolbox:26.04\"\n"
+        );
+    }
+
+    #[test]
+    fn manifest_documents_intel_accelerators_without_flags() {
+        let accelerators = Accelerators {
+            intel_gpu: true,
+            intel_npu: true,
+            map_dri: true,
+            map_accel: true,
+            ..Accelerators::default()
+        };
+        assert_eq!(
+            default_manifest(&accelerators),
+            "# Detected accelerators: Intel GPU, Intel NPU.\n# Toolbx exposes host devices through /dev; no manifest flags are needed.\n[general]\nimage = \"quay.io/toolbx/ubuntu-toolbox:26.04\"\n"
+        );
+    }
+
+    #[test]
+    fn manifest_documents_nvidia_integration_without_flags() {
+        let accelerators = Accelerators {
+            nvidia_gpu: true,
+            nvidia_integration: true,
+            ..Accelerators::default()
+        };
+        assert_eq!(
+            default_manifest(&accelerators),
+            "# Detected accelerators: NVIDIA GPU.\n# Toolbx exposes host devices through /dev; no manifest flags are needed.\n# Toolbx integrates host NVIDIA drivers automatically (0.0.99.6+).\n[general]\nimage = \"quay.io/toolbx/ubuntu-toolbox:26.04\"\n"
+        );
+    }
 
     #[test]
     fn reads_an_image_from_standard_toolbx_toml() {

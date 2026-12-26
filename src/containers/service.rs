@@ -1,5 +1,5 @@
-use super::{Backend, distrobox, distrobox_manifest, exit_code, toolbx, toolbx_manifest};
-use crate::project::Project;
+use super::{Backend, distrobox, distrobox_manifest, toolbx, toolbx_manifest};
+use crate::{process::exit_code, project::Project};
 use std::{ffi::OsString, io, process::ExitCode};
 
 impl Backend {
@@ -13,12 +13,17 @@ impl Backend {
             .map(exit_code)
     }
 
-    pub fn rebuild(self, project: &Project, dry_run: bool) -> io::Result<ExitCode> {
+    pub fn rebuild(
+        self,
+        project: &Project,
+        dry_run: bool,
+        preview_context: Option<&str>,
+    ) -> io::Result<ExitCode> {
         if self == Self::Toolbx {
-            return toolbx::rebuild(project, dry_run);
+            return toolbx::rebuild(project, dry_run, preview_context);
         }
         let file = project.manifest_file(Self::Distrobox);
-        let status = distrobox::validate(&file, project.name(), dry_run)?;
+        let status = distrobox::validate(&file, project.name(), dry_run, preview_context)?;
         if dry_run || status != ExitCode::SUCCESS {
             return Ok(status);
         }

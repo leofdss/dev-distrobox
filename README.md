@@ -45,15 +45,23 @@ box init --backend distrobox
 box init --backend toolbx
 ```
 
+Initialization detects host GPU and NPU types from sysfs and device nodes.
 Distrobox initialization creates `distrobox.ini` with
-`mcr.microsoft.com/devcontainers/base:ubuntu26.04`. Toolbx initialization
-creates `toolbox.conf` with `quay.io/toolbx/ubuntu-toolbox:26.04`.
+`mcr.microsoft.com/devcontainers/base:ubuntu26.04`. It adds `--device` flags for
+present DRM GPUs and accelerator nodes, includes `/dev/kfd` for AMD compute, and
+uses Distrobox's `nvidia=true` host-driver integration for the proprietary NVIDIA
+driver. Toolbx initialization creates `toolbox.conf` with
+`quay.io/toolbx/ubuntu-toolbox:26.04`. Toolbx has no per-project device flags:
+it bind-mounts the host `/dev` and integrates NVIDIA user-space drivers itself.
+The generated manifests record the detected accelerator types in comments.
 The Dev Containers image contains `/home/vscode`. On hosts where `/home` is
 a symlink to `/var/home`, Toolbx needs the image's `/home` directory to be
 empty. [Toolbx image requirements](https://containertoolbx.org/doc/#requirements)
 
-An explicit backend works before installing it. You can generate both files in
-the same directory. Init preserves each existing manifest.
+After writing the manifest, `box init` reports the selected backend and whether
+its executable is available on `PATH`. An explicit backend works before
+installing it. Init preserves each existing manifest, so edit or regenerate an
+existing manifest after adding or removing host devices.
 
 Back in the host shell, run a single command inside the container or open
 the project in VS Code.
@@ -69,12 +77,13 @@ box code      # Open the project in VS Code
 | --- | --- |
 | `box` | Enter the project's container. Create it from the runtime's manifest when needed. |
 | `box -- <command> [args...]` | Run a command inside the project's container. |
-| `box init [--backend distrobox\|toolbx]` | Create an Ubuntu manifest for the selected backend. Prompt when the option is omitted. |
-| `box status` | Print the project container name, selected engine, and status. |
+| `box init [--backend distrobox\|toolbx]` | Create an Ubuntu manifest for the selected backend and report executable availability. Prompt when the option is omitted. |
+| `box status` | Print the project container name, selected engine, status, selected manifest, and selection reason. |
 | `box stop` | Stop the project container. |
 | `box rm` | Remove the project container. |
 | `box rebuild` | Validate and recreate the project container without entering it. |
-| `box rebuild --dry-run` | Validate the manifest and print the creation plan. |
+| `box rebuild --dry-run` | Validate the manifest, report the backend selection, and print the creation plan on separate lines. |
+| `box preflight [device...]` | Check backend selection, engine access, container state, and host and container device access. |
 | `box snapshot` | Save the project container as a local image and print its snapshot key. |
 | `box snapshot list` | Print one local snapshot key per line for the current project. |
 | `box snapshot rm <key>` | Remove a local snapshot owned by the current project. |
@@ -90,6 +99,18 @@ Toolbx. A first-line backend comment selects the runtime when there is only a
 migration. In other cases, including projects with both current manifests,
 `box` looks on `PATH` for `distrobox` first, then `toolbox`. A runtime selected
 explicitly or by the manifest must be installed.
+
+`box status`, `box rebuild --dry-run`, and `box preflight` print the selected
+backend, manifest, and selection reason on a line such as:
+
+```text
+backend: toolbx (manifest toolbox.conf; automatic fallback: distrobox is unavailable on PATH)
+```
+
+The status line remains the first line of `box status`, and the dry-run creation
+plan or command follows the selection line. When an explicit or manifest-selected
+runtime is missing, the command fails and names the executable and any installed
+alternative.
 
 ```bash
 box --backend toolbx status
@@ -128,7 +149,24 @@ like this one. [Distrobox Assemble documentation](https://distrobox.it/usage/dis
 ```ini
 [my-project]
 image=mcr.microsoft.com/devcontainers/base:ubuntu26.04
+additional_flags="--device /dev/dri --device /dev/accel"
 ```
+
+`box init` detects GPU and NPU vendors from `/sys/class/drm` and
+`/sys/class/accel` and checks the host device paths before writing flags:
+
+- Intel, AMD and other DRM GPUs map `/dev/dri` when present.
+- AMD GPUs also map `/dev/kfd` when present for compute runtimes.
+- NPUs map `/dev/accel` when present.
+- The proprietary NVIDIA driver uses `nvidia=true`, which binds host NVIDIA
+  user-space drivers without requiring a system-wide CDI specification or the
+  NVIDIA Container Toolkit. Hybrid systems combine it with `--device` flags for
+  the other accelerators. NVIDIA with `nouveau` uses `/dev/dri` instead.
+
+Paths are added only when present when `init` runs, because container creation
+fails when a requested device path is missing. The device flags work with
+Distrobox on Podman or Docker. On rootless Podman, Distrobox already preserves
+supplementary groups for group-owned device nodes.
 
 ### Toolbx
 
@@ -145,7 +183,12 @@ configuration under `$XDG_CONFIG_HOME/containers`.
 image = "quay.io/toolbx/ubuntu-toolbox:26.04"
 ```
 
-For a Toolbx project initialized by an older version, run
+Toolbx bind-mounts the host `/dev`, which exposes GPU and NPU device nodes.
+Toolbx also generates the NVIDIA Container Device Interface itself while
+entering or running a container, so proprietary NVIDIA users do not need extra
+manifest flags or a system-wide CDI file (Toolbx 0.0.99.6 and newer). Generated
+`toolbox.conf` files include comments naming detected accelerators and no device
+flags. For a Toolbx project initialized by an older version, run
 `box init --backend toolbx` and copy any custom image from the old manifest into
 the `image` setting in `[general]`. Toolbx creation accepts the legacy INI when
 `toolbox.conf` is absent. When both are present and Toolbx is selected,
@@ -154,13 +197,18 @@ the `image` setting in `[general]`. Toolbx creation accepts the legacy INI when
 ## Container lifecycle
 
 `box status` prints the container name, engine and status as a tab-separated
-line. It reports `missing` when the selected backend has no matching container.
-Both outcomes succeed, including in a directory without a manifest.
+first line, then the selected manifest and selection reason on a second line. It
+reports `missing` when the selected backend has no matching container. Both
+outcomes succeed, including in a directory without a manifest.
 
 ```bash
 box status
 box rebuild --dry-run
 ```
+
+`box rebuild --dry-run` prints the same selection line before the creation plan
+or Toolbx command. Scripts that consume the preview can read the last line as
+the plan or command.
 
 Run `box stop` to stop the project container and `box` to enter it again.
 `box stop` also succeeds for a stopped or missing container. `box rm` removes
@@ -179,6 +227,37 @@ container's writable layer and preserve mounted directories.
   locally and downloads it if needed before removing the existing container.
 
 A dry run leaves container state and images as they are.
+
+### Preflight
+
+`box preflight [device...]` reports the selected backend, engine, engine access,
+container state, and each specified device path on the host and inside the
+container. It does not create or modify containers.
+
+```bash
+box preflight /dev/dri/renderD128 /dev/accel/accel0
+```
+
+Each device line distinguishes a missing path, a successful read/write open as the
+active user, and a path that rejects a read/write open. For example:
+
+```text
+device /dev/dri/renderD128: host present, open ok; container missing (container cannot see this path)
+device /dev/accel/accel0: host present, open ok; container present, open failed: Permission denied
+```
+
+If the engine cannot be contacted, preflight reports `engine access failed` with
+the original engine error and reports the container state as `unknown`. The
+command succeeds when the engine is reachable, the container is running, and
+every specified device path opens for reading and writing on the host and inside
+the container. It returns `1` otherwise. Installing device drivers and runtime
+libraries remains the responsibility of the selected distribution.
+
+When Podman reports a read-only or permission-denied runtime directory, such as
+`chmod /run/user/1000/libpod: read-only file system`, Dev Distrobox returns a
+distinct `container engine access failed` diagnostic and keeps the original
+engine error text. Other failed command output also includes the captured
+stderr.
 
 ## Snapshots
 
@@ -279,7 +358,10 @@ such as `box` and `box -- <command>` use the selected backend directly.
 The CLI follows a NestJS-inspired layout using native Rust modules. Each
 feature folder exposes its API through `mod.rs`, much like an `index.ts` file.
 `main.rs` passes arguments to `cli`. Its `command.rs` parses project operations
-and `controller.rs` dispatches them and reports results.
+and `controller.rs` dispatches them and reports results. `hardware/plan.rs`
+classifies GPUs and NPUs using the shared types in `hardware/model.rs`, while
+`hardware/detect.rs` reads host facts. `preflight/service.rs` checks engine and
+host/container device access.
 
 For example, `box rollback <key>` calls `snapshots::rollback` in
 `snapshots/service.rs`. The service uses `repository.rs` to find the image and
@@ -296,16 +378,21 @@ flowchart TD
     subgraph app["Dev Distrobox"]
         cli["cli/controller.rs<br/>Dispatch box commands"]
         project["project.rs<br/>Project path and container name"]
+        hardware["hardware/detect.rs<br/>Detect GPU and NPU types"]
         lifecycle["containers::Backend<br/>Select and call the container adapter"]
+        preflight["preflight/service.rs<br/>Check engine and device access"]
         snapshots["snapshots/repository.rs<br/>Save, list and verify snapshot images"]
         editor["vscode/editor.rs<br/>Configure and launch the editor"]
 
         cli --> project
+        project --> hardware
         rollback["snapshots/service.rs<br/>Rollback"]
         cli --> rollback
         rollback --> snapshots
         rollback --> lifecycle
         cli --> lifecycle
+        cli -->|preflight| preflight
+        preflight --> lifecycle
         cli -->|snapshot| snapshots
         cli -->|box code| editor
     end
@@ -401,8 +488,10 @@ timeout 600 ./scripts/check-project-container.sh </dev/null
 
 This Bash script builds offline and uses a temporary home and simulated
 Distrobox, Toolbx and Podman. It checks both manifest formats, runtime selection,
-container reuse, rebuild validation, command forwarding, snapshots, rollback,
-installer conflicts and VS Code launcher selection.
+backend availability warnings, detected accelerator comments and flags,
+preflight diagnostics, engine errors, container reuse, rebuild validation,
+command forwarding, snapshots, rollback, installer conflicts and VS Code launcher
+selection.
 
 Run the real Distrobox checks from the host checkout after building
 `target/debug/devdistrobox`. Choose an engine that the host user can access.
