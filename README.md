@@ -88,7 +88,7 @@ box code      # Open the project in VS Code
 | `box snapshot list` | Print one local snapshot key per line for the current project. |
 | `box snapshot rm <key>` | Remove a local snapshot owned by the current project. |
 | `box rollback <key>` | Recreate the project container from a local snapshot. |
-| `box code [--native\|--flatpak]` | Open the project in VS Code using the project container. |
+| `box code [--native\|--flatpak]` | Open the project in VS Code using the project container and install its recommended extensions. |
 | `box --help`, `box -h` | Show the command reference. |
 | `box --version`, `box -V` | Show the installed version. |
 
@@ -325,6 +325,35 @@ installation. For process diagnostics from the host, use `code --status` or
 `flatpak run com.visualstudio.code --status`.
 [VS Code command-line reference](https://code.visualstudio.com/docs/configure/command-line).
 
+### Container extensions
+
+`box code` installs the workspace's recommended VS Code extensions in the
+project container's VS Code Server, where Dev Containers runs remote
+extensions. Recommendations come from the `"recommendations"` array in
+`.vscode/extensions.json`; other entries such as `"unwantedRecommendations"`
+are ignored. A project without that file installs no container extensions.
+
+```json
+{
+  "recommendations": [
+    "rust-lang.rust-analyzer",
+    "fill-labs.dependi"
+  ]
+}
+```
+
+When the container already has a VS Code Server, `box code` installs the
+missing recommendations before opening the editor. On the first connection it
+waits up to 60 seconds for the VS Code Server to start, then installs the
+missing recommendations. Each new identifier is passed to
+`code-server --install-extension`, and an installation failure stops the
+command with its exit status. Extensions already listed by
+`code-server --list-extensions` are left unchanged. The host editor profile is
+not changed beyond the settings and Dev Containers extension described above.
+Installed extensions live in the container's `~/.vscode-server/extensions`
+directory. Recreating a container with `box rebuild` removes extensions stored
+only in the container filesystem.
+
 ### Podman and Dev Containers
 
 Dev Containers chooses its executable through the VS Code user setting
@@ -376,7 +405,10 @@ feature folder exposes its API through `mod.rs`, much like an `index.ts` file.
 and `controller.rs` dispatches them and reports results. `hardware/plan.rs`
 classifies GPUs and NPUs using the shared types in `hardware/model.rs`, while
 `hardware/detect.rs` reads host facts. `preflight/service.rs` checks engine and
-host/container device access.
+host/container device access. `vscode/editor.rs` configures and opens host VS
+Code, `vscode/recommendations.rs` reads `.vscode/extensions.json`, and
+`vscode/extensions.rs` installs recommended extensions through the project
+container's VS Code Server.
 
 For example, `box rollback <key>` calls `snapshots::rollback` in
 `snapshots/service.rs`. The service uses `repository.rs` to find the image and
@@ -398,6 +430,9 @@ flowchart TD
         preflight["preflight/service.rs<br/>Check engine and device access"]
         snapshots["snapshots/repository.rs<br/>Save, list and verify snapshot images"]
         editor["vscode/editor.rs<br/>Configure and launch the editor"]
+        recommendations["vscode/recommendations.rs<br/>Read workspace recommendations"]
+        extensions["vscode/extensions.rs<br/>Install container extensions"]
+        service["vscode/service.rs<br/>Open project and install extensions"]
 
         cli --> project
         project --> hardware
@@ -409,7 +444,10 @@ flowchart TD
         cli -->|preflight| preflight
         preflight --> lifecycle
         cli -->|snapshot| snapshots
-        cli -->|box code| editor
+        cli -->|box code| service
+        service --> recommendations
+        service --> editor
+        service --> extensions
     end
 
     lifecycle --> distrobox["Distrobox adapter"]
@@ -425,6 +463,7 @@ flowchart TD
     docker --> container
     editor --> vscode["Host VS Code with Dev Containers"]
     vscode -.->|attaches to| container
+    extensions -->|code-server| container
 ```
 
 ## Develop
