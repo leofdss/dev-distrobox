@@ -12,21 +12,40 @@ pub fn open(
     if status != ExitCode::SUCCESS {
         return Ok(status);
     }
-    let recommended = recommendations::read(project)?;
-    let install_after_open = if recommended.is_empty() {
-        false
-    } else if extensions::server_available(backend, project)? {
-        let status = extensions::install(backend, project, &recommended, false)?;
-        if status != ExitCode::SUCCESS {
-            return Ok(status);
+    let recommended = match recommendations::read(project) {
+        Ok(recommended) => recommended,
+        Err(error) => {
+            eprintln!("warning: could not read recommended VS Code extensions: {error}");
+            Vec::new()
         }
+    };
+    let available = if recommended.is_empty() {
         false
     } else {
-        true
+        match extensions::server_available(backend, project) {
+            Ok(available) => available,
+            Err(error) => {
+                eprintln!("warning: could not check the project container VS Code Server: {error}");
+                false
+            }
+        }
     };
+    if available {
+        install_extensions(backend, project, &recommended, false);
+    }
     editor.open(backend, project)?;
-    if install_after_open {
-        return extensions::install(backend, project, &recommended, true);
+    if !recommended.is_empty() && !available {
+        install_extensions(backend, project, &recommended, true);
     }
     Ok(ExitCode::SUCCESS)
+}
+
+fn install_extensions(backend: Backend, project: &Project, recommended: &[String], wait: bool) {
+    match extensions::install(backend, project, recommended, wait) {
+        Ok(status) if status == ExitCode::SUCCESS => {}
+        Ok(_) => eprintln!("warning: could not install recommended VS Code extensions"),
+        Err(error) => {
+            eprintln!("warning: could not install recommended VS Code extensions: {error}");
+        }
+    }
 }

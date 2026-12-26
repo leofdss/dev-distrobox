@@ -344,12 +344,16 @@ are ignored. A project without that file installs no container extensions.
 
 When the container already has a VS Code Server, `box code` installs the
 missing recommendations before opening the editor. On the first connection it
-waits up to 60 seconds for the VS Code Server to start, then installs the
-missing recommendations. Each new identifier is passed to
-`code-server --install-extension`, and an installation failure stops the
-command with its exit status. Extensions already listed by
-`code-server --list-extensions` are left unchanged. The host editor profile is
-not changed beyond the settings and Dev Containers extension described above.
+opens the editor, waits up to 60 seconds for the VS Code Server to start, then
+installs the missing recommendations. Each new identifier is passed to
+`code-server --install-extension`. Extensions already listed by
+`code-server --list-extensions` are left unchanged.
+
+Installing extensions is a convenience, never a prerequisite for opening VS
+Code. A missing `.vscode/extensions.json` installs nothing. Invalid JSON, a
+missing VS Code Server, and extension installation failures print a warning to
+stderr and still open the editor successfully. The host editor profile is not
+changed beyond the settings and Dev Containers extension described above.
 Installed extensions live in the container's `~/.vscode-server/extensions`
 directory. Recreating a container with `box rebuild` removes extensions stored
 only in the container filesystem.
