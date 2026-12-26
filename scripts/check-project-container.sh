@@ -453,6 +453,20 @@ rm "$FAKE_STATE/fail"
 cmp "$work/original.ini" distrobox.ini || fail 'rollback changed project manifest'
 cmp "$work/entries-before" "$FAKE_STATE/entries" || fail 'rollback entered container'
 
+cat > "$FAKE_STATE/code-server-template" <<'FAKE'
+#!/usr/bin/env bash
+set -euo pipefail
+case "$1" in
+  --list-extensions)
+    if [[ -f "$FAKE_STATE/container-extensions" ]]; then cat "$FAKE_STATE/container-extensions"; fi ;;
+  --install-extension)
+    [[ $# == 2 ]]
+    printf '%s\n' "$2" >> "$FAKE_STATE/container-extensions"
+    [[ ! -e "$FAKE_STATE/extension-install-failed" ]] ;;
+  *) exit 9 ;;
+esac
+FAKE
+chmod +x "$FAKE_STATE/code-server-template"
 cat > "$work/bin/code" <<'FAKE'
 #!/usr/bin/env bash
 set -euo pipefail
@@ -470,7 +484,12 @@ case "$1" in
     printf '%s\n' "$2" > "$FAKE_STATE/code-extension" ;;
   --folder-uri)
     [[ ! -e "$FAKE_STATE/code-launch-failed" ]]
-    printf '%s\n' "$2" >> "$FAKE_STATE/code-folders" ;;
+    printf '%s\n' "$2" >> "$FAKE_STATE/code-folders"
+    if [[ -e "$FAKE_STATE/start-server" ]]; then
+      mkdir -p "$HOME/.vscode-server/bin/test/bin"
+      cp "$FAKE_STATE/code-server-template" "$HOME/.vscode-server/bin/test/bin/code-server"
+      chmod +x "$HOME/.vscode-server/bin/test/bin/code-server"
+    fi ;;
   *) exit 9 ;;
 esac
 FAKE
@@ -482,7 +501,9 @@ user_dir="$XDG_CONFIG_HOME/Code/User"
 mkdir -p "$user_dir"
 printf '{\n  "editor.fontSize": 18,\n  "dev.containers.dockerPath": "podman"\n}\n' > "$user_dir/settings.json"
 cp "$user_dir/settings.json" "$work/editor-settings"
-"$binary" code
+[[ ! -e .vscode/extensions.json ]] || fail 'missing JSON fixture unexpectedly exists'
+"$binary" code > "$work/out" 2> "$work/err"
+[[ ! -s "$work/out" && ! -s "$work/err" ]] || fail 'box code required .vscode/extensions.json or printed output without it'
 [[ -f "$FAKE_STATE/with-code.container" ]] || fail 'code did not create the project box'
 [[ -s "$FAKE_STATE/code-extension" ]] || fail 'missing Dev Containers extension'
 [[ $(cat "$FAKE_STATE/code-folders") == vscode-remote://attached-container+*'/path%20with%20spaces/with-code' ]] || fail 'incorrect remote folder URI'
@@ -564,6 +585,70 @@ cmp "$FAKE_STATE/flatpak-calls" <(printf 'info\n') || fail 'missing Flatpak edit
 status=0
 "$binary" code --native --flatpak > "$work/out" 2> "$work/err" || status=$?
 [[ $status == 2 ]] || fail 'conflicting editor selectors did not return a usage error'
+
+# `box code` installs the project's recommended extensions in the container's VS Code Server.
+project container-extensions
+mkdir -p .vscode
+printf '{\n  // Workspace recommendations\n  "recommendations": [\n    "rust-lang.rust-analyzer",\n    "fill-labs.dependi",\n  ],\n  "unwantedRecommendations": ["ignored.extension"]\n}\n' > .vscode/extensions.json
+mkdir -p "$HOME/.vscode-server/bin/test/bin"
+cp "$FAKE_STATE/code-server-template" "$HOME/.vscode-server/bin/test/bin/code-server"
+chmod +x "$HOME/.vscode-server/bin/test/bin/code-server"
+: > "$FAKE_STATE/container-extensions"
+folders_before=$(wc -l < "$FAKE_STATE/code-folders")
+"$binary" code > "$work/out" 2> "$work/err"
+[[ ! -s "$work/out" && ! -s "$work/err" ]] || fail 'box code produced unexpected extension output'
+cmp "$FAKE_STATE/container-extensions" <(printf 'rust-lang.rust-analyzer\nfill-labs.dependi\n') || fail 'box code did not install recommended extensions in the container VS Code Server'
+[[ -f "$FAKE_STATE/container-extensions.container" ]] || fail 'box code did not prepare the container for extensions'
+[[ $(wc -l < "$FAKE_STATE/code-folders") == $((folders_before + 1)) ]] || fail 'box code did not open the host editor after installing extensions'
+"$binary" code > "$work/out" 2> "$work/err"
+cmp "$FAKE_STATE/container-extensions" <(printf 'rust-lang.rust-analyzer\nfill-labs.dependi\n') || fail 'box code reinstalled already installed recommended extensions'
+[[ $(wc -l < "$FAKE_STATE/code-folders") == $((folders_before + 2)) ]] || fail 'box code did not open the host editor when extensions were already installed'
+
+# A new server created while opening the editor also receives the recommendations.
+rm -rf "$HOME/.vscode-server"
+: > "$FAKE_STATE/container-extensions"
+touch "$FAKE_STATE/start-server"
+"$binary" code > "$work/out" 2> "$work/err"
+rm "$FAKE_STATE/start-server"
+cmp "$FAKE_STATE/container-extensions" <(printf 'rust-lang.rust-analyzer\nfill-labs.dependi\n') || fail 'box code skipped extensions when the server started with the editor'
+
+# Extension installation failures warn but still open the editor.
+: > "$FAKE_STATE/container-extensions"
+touch "$FAKE_STATE/extension-install-failed"
+folders_before=$(wc -l < "$FAKE_STATE/code-folders")
+status=0
+"$binary" code > "$work/out" 2> "$work/err" || status=$?
+rm "$FAKE_STATE/extension-install-failed"
+[[ $status == 0 ]] || fail 'extension install failure blocked box code'
+[[ $(wc -l < "$FAKE_STATE/code-folders") == $((folders_before + 1)) ]] || fail 'failed extension install still opened the host editor'
+grep -Fq 'warning: could not install recommended VS Code extensions' "$work/err" || fail 'missing warning for failed extension install'
+
+# A missing server after opening the editor warns without blocking VS Code.
+cat > "$work/bin/sleep" <<'FAKE'
+#!/usr/bin/env bash
+printf '%s\n' "$1" >> "$FAKE_STATE/extension-waits"
+FAKE
+chmod +x "$work/bin/sleep"
+rm -rf "$HOME/.vscode-server"
+folders_before=$(wc -l < "$FAKE_STATE/code-folders")
+status=0
+"$binary" code > "$work/out" 2> "$work/err" || status=$?
+rm "$work/bin/sleep"
+[[ $status == 0 ]] || fail 'missing container VS Code Server blocked box code'
+[[ $(wc -l < "$FAKE_STATE/code-folders") == $((folders_before + 1)) ]] || fail 'missing container VS Code Server did not open the host editor'
+grep -Fq 'VS Code Server did not start in the project container; cannot install recommended extensions' "$work/err" || fail 'missing container VS Code Server diagnostic for box code'
+grep -Fq 'warning: could not install recommended VS Code extensions' "$work/err" || fail 'missing warning for unavailable container VS Code Server'
+[[ -s "$FAKE_STATE/extension-waits" ]] || fail 'box code did not wait for the container VS Code Server'
+[[ $(wc -l < "$FAKE_STATE/extension-waits") -gt 0 ]] || fail 'box code did not poll for the container VS Code Server'
+
+# Invalid recommendations JSON warns but still opens the editor.
+printf '{"recommendations": [}\n' > .vscode/extensions.json
+folders_before=$(wc -l < "$FAKE_STATE/code-folders")
+status=0
+"$binary" code > "$work/out" 2> "$work/err" || status=$?
+[[ $status == 0 ]] || fail 'invalid extensions JSON blocked box code'
+[[ $(wc -l < "$FAKE_STATE/code-folders") == $((folders_before + 1)) ]] || fail 'invalid extensions JSON did not open the host editor'
+grep -Fq 'warning: could not read recommended VS Code extensions' "$work/err" || fail 'missing warning for invalid extensions JSON'
 
 project status-and-preview
 before=$(mutations)
