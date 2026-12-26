@@ -346,7 +346,22 @@ For native VS Code with Podman, add the following property to your user
 For Flatpak, set **Docker Path** to the full path of `devdistrobox-podman`
 under `~/.var/app/com.visualstudio.code/config/Code/User`. `box code` creates
 this launcher to call Podman on the host. For Docker, it creates
-`devdistrobox-docker` in the same directory.
+`devdistrobox-docker` in the same directory. For example, with the user
+`alice`:
+
+```json
+{
+  "dev.containers.dockerPath": "/home/alice/.var/app/com.visualstudio.code/config/Code/User/devdistrobox-podman"
+}
+```
+
+If an existing `settings.json` still selects `"podman"` (for example after
+migrating from native VS Code), Dev Containers fails inside the Flatpak
+sandbox with `spawn podman ENOENT` in its `remoteContainers` log, because the
+sandbox `PATH` does not include host Podman. `box code` preserves existing
+settings, so update **Docker Path** to the launcher's absolute path and retry.
+The same applies to `"docker"` with Docker on Flatpak: use
+`devdistrobox-docker` instead.
 
 If the user `settings.json` is missing, `box code` creates it with the engine
 used by the backend. If it already exists, update **Docker Path** in VS Code
