@@ -246,6 +246,53 @@ for mode in fail interrupt; do
   "$binary"
   [[ -f "$FAKE_STATE/$mode.container" ]] || fail retry
 done
+
+# A root post-install script runs once for each new container, including rebuilds.
+project post-install
+cat > box_post_install.sh <<'SCRIPT'
+#!/bin/sh
+set -eu
+printf '%s\n' "$PWD" >> "$FAKE_STATE/post-install-runs"
+if read -r input; then printf "hook consumed stdin\n" >&2; exit 99; fi
+printf 'post-install stdout\n'
+printf 'post-install stderr\n' >&2
+SCRIPT
+"$binary" rebuild --dry-run > "$work/out"
+[[ ! -e "$FAKE_STATE/post-install-runs" ]] || fail 'dry run executed the post-install script'
+if "$binary" -- printf 'command stdout\n' > "$work/out" 2> "$work/err"; then fail 'unapproved post-install created a container'; fi
+[[ ! -e "$FAKE_STATE/post-install.container" ]] || fail 'unapproved post-install mutated state'
+grep -Fq -- '--allow-post-install' "$work/err" || fail 'missing post-install approval diagnostic'
+if "$binary" -- printf '%s' --allow-post-install > "$work/out" 2> "$work/err"; then fail 'forwarded option granted approval'; fi
+[[ ! -e "$FAKE_STATE/post-install.container" ]] || fail 'forwarded option created container'
+
+printf 'command stdout\n' | "$binary" --allow-post-install -- cat > "$work/out" 2> "$work/err"
+cmp "$work/out" <(printf 'command stdout\n') || fail 'post-install output contaminated command stdout'
+cmp "$work/err" <(printf 'post-install stdout\npost-install stderr\n') || fail 'post-install output was not forwarded to stderr'
+cmp "$FAKE_STATE/post-install-runs" <(printf '%s\n' "$work/post-install") || fail 'post-install did not run from the project root'
+"$binary" -- true
+[[ $(wc -l < "$FAKE_STATE/post-install-runs") == 1 ]] || fail 'existing Distrobox reran the post-install script'
+if "$binary" rebuild > "$work/out" 2> "$work/err"; then fail 'unapproved rebuild succeeded'; fi
+[[ -e "$FAKE_STATE/post-install.container" ]] || fail 'unapproved rebuild removed container'
+"$binary" rebuild --allow-post-install > "$work/out" 2> "$work/err"
+[[ $(wc -l < "$FAKE_STATE/post-install-runs") == 2 ]] || fail 'Distrobox rebuild did not rerun the post-install script'
+
+project post-install-failure
+cat > box_post_install.sh <<'SCRIPT'
+#!/bin/sh
+printf 'attempt\n' >> "$FAKE_STATE/post-install-failures"
+exit 23
+SCRIPT
+status=0
+"$binary" --allow-post-install -- sh -c 'touch "$FAKE_STATE/post-install-command-ran"' > "$work/out" 2> "$work/err" || status=$?
+[[ $status == 23 ]] || fail 'post-install failure status was not forwarded'
+[[ ! -e "$FAKE_STATE/post-install-command-ran" ]] || fail 'command ran after a failed post-install script'
+grep -Fq 'box_post_install.sh failed' "$work/err" || fail 'post-install failure lacked a diagnostic'
+"$binary" -- true
+[[ $(wc -l < "$FAKE_STATE/post-install-failures") == 1 ]] || fail 'failed post-install ran again without a rebuild'
+printf '#!/bin/sh\nprintf "attempt\\n" >> "$FAKE_STATE/post-install-failures"\n' > box_post_install.sh
+"$binary" -- sh ./box_post_install.sh
+[[ $(wc -l < "$FAKE_STATE/post-install-failures") == 2 ]] || fail 'manual retry did not run the fixed post-install script'
+
 project forwarding
 printf 'input\0\377\n' > "$work/input"
 set +e
@@ -841,10 +888,37 @@ mkdir "$work/silverblue"
   grep -Fq '[toolbx]' "$work/err" || fail 'init did not suggest Toolbx on a Toolbx-only host'
   cmp toolbox.conf <(expected_toolbx_init)
 )
+cat > box_post_install.sh <<'SCRIPT'
+#!/bin/sh
+set -eu
+printf '%s\n' "$PWD" >> "$FAKE_STATE/toolbx-post-install-runs"
+if read -r input; then printf "hook consumed stdin\n" >&2; exit 99; fi
+printf 'Toolbx post-install stdout\n'
+SCRIPT
+PATH="$work/toolbx-bin" "$binary" --backend toolbx rebuild --dry-run > "$work/out"
+[[ ! -e "$FAKE_STATE/toolbx-post-install-runs" ]] || fail 'Toolbx dry run executed the post-install script'
+if PATH="$work/toolbx-bin" "$binary" --backend toolbx -- true > "$work/out" 2> "$work/err"; then fail 'unapproved Toolbx creation succeeded'; fi
+[[ ! -e "$FAKE_STATE/toolbx-status" ]] || fail 'unapproved Toolbx creation mutated state'
+grep -Fq -- '--allow-post-install' "$work/err" || fail 'Toolbx approval diagnostic missing'
 status=0
-PATH="$work/toolbx-bin" "$binary" -- sh -c 'printf "%s\n" "$1"; exit 43' sh 'two words' > "$work/out" 2> "$work/err" || status=$?
+printf 'forwarded input\n' | PATH="$work/toolbx-bin" "$binary" --backend toolbx --allow-post-install -- sh -c 'printf "%s\n" "$1"; cat; exit 43' sh 'two words' > "$work/out" 2> "$work/err" || status=$?
 [[ $status == 43 ]] || fail 'Toolbx did not forward the exit status'
-cmp "$work/out" <(printf 'two words\n') || fail 'Toolbx did not forward the argument or stdout'
+cmp "$work/out" <(printf 'two words\nforwarded input\n') || fail 'Toolbx did not forward the argument, stdin or stdout'
+grep -Fq 'Toolbx post-install stdout' "$work/err" || fail 'Toolbx post-install output was not forwarded'
+cmp "$FAKE_STATE/toolbx-post-install-runs" <(printf '%s\n' "$work/toolbx-project") || fail 'Toolbx post-install did not run from the project root'
+if PATH="$work/toolbx-bin" "$binary" --backend toolbx rebuild > "$work/out" 2> "$work/err"; then fail 'unapproved Toolbx rebuild succeeded'; fi
+[[ -e "$FAKE_STATE/toolbx-status" ]] || fail 'unapproved Toolbx rebuild removed container'
+PATH="$work/toolbx-bin" "$binary" --backend toolbx rebuild --allow-post-install > "$work/out" 2> "$work/err"
+[[ $(wc -l < "$FAKE_STATE/toolbx-post-install-runs") == 2 ]] || fail 'Toolbx rebuild did not rerun the post-install script'
+printf '#!/bin/sh\nexit 23\n' > box_post_install.sh
+status=0
+PATH="$work/toolbx-bin" "$binary" --backend toolbx rebuild --allow-post-install > "$work/out" 2> "$work/err" || status=$?
+[[ $status == 23 && -e "$FAKE_STATE/toolbx-status" ]] || fail 'Toolbx failed hook did not retain container and status'
+grep -Fq 'box_post_install.sh failed' "$work/err" || fail 'Toolbx hook failure diagnostic missing'
+printf '#!/bin/sh\nprintf "recovered\\n"\n' > box_post_install.sh
+PATH="$work/toolbx-bin" "$binary" --backend toolbx -- sh ./box_post_install.sh > "$work/out"
+cmp "$work/out" <(printf 'recovered\n') || fail 'Toolbx hook manual retry failed'
+rm box_post_install.sh
 PATH="$work/toolbx-bin" "$binary" --backend toolbx stop
 [[ $(cat "$FAKE_STATE/toolbx-status") == Exited ]] || fail 'Toolbx stop did not target the container'
 mv toolbox.conf saved.conf

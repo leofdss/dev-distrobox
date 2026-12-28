@@ -45,6 +45,11 @@ impl Project {
         self.directory.join(name)
     }
 
+    pub fn post_install_script(&self) -> io::Result<Option<PathBuf>> {
+        let script = self.directory.join("box_post_install.sh");
+        Ok(is_regular_file(&script)?.then_some(script))
+    }
+
     pub fn configured_backend(&self) -> io::Result<Option<ConfiguredBackend>> {
         let distrobox = self.manifest_file(Backend::Distrobox);
         let has_distrobox = is_regular_file(&distrobox)?;

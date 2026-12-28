@@ -30,6 +30,7 @@ Commands:
                              Open the project in VS Code using the project container.
 
 Options:
+  --allow-post-install       Allow the project post-install script on creation or rebuild.
   --backend distrobox|toolbx  Override the project backend. Defaults to Distrobox, then Toolbx.
   -h, --help                 Show this help.
   -V, --version              Show the version.";
@@ -38,8 +39,35 @@ pub fn run(args: &[OsString]) -> ExitCode {
     let Some((preferred, args)) = parse_backend(args) else {
         return usage_error();
     };
-    if let Some(operation) = parse_operation(args) {
-        return match dispatch(operation, preferred) {
+    let separator = args
+        .iter()
+        .position(|arg| arg == "--")
+        .unwrap_or(args.len());
+    let flags: Vec<_> = args[..separator]
+        .iter()
+        .enumerate()
+        .filter_map(|(i, arg)| (arg == "--allow-post-install").then_some(i))
+        .collect();
+    if flags.len() > 1 {
+        return usage_error();
+    }
+    let allow_post_install = !flags.is_empty();
+    let filtered: Vec<_> = args
+        .iter()
+        .enumerate()
+        .filter(|(i, _)| flags.first() != Some(i))
+        .map(|(_, arg)| arg.clone())
+        .collect();
+    if let Some(operation) = parse_operation(&filtered) {
+        if allow_post_install
+            && !matches!(
+                operation,
+                Operation::Enter(_) | Operation::Code(_) | Operation::Rebuild { .. }
+            )
+        {
+            return usage_error();
+        }
+        return match dispatch(operation, preferred, allow_post_install) {
             Ok(code) => code,
             Err(error) => {
                 eprintln!("devdistrobox: {error}");
@@ -65,7 +93,11 @@ fn usage_error() -> ExitCode {
     ExitCode::from(2)
 }
 
-fn dispatch(operation: Operation<'_>, preferred: Option<Backend>) -> io::Result<ExitCode> {
+fn dispatch(
+    operation: Operation<'_>,
+    preferred: Option<Backend>,
+    allow_post_install: bool,
+) -> io::Result<ExitCode> {
     let project = Project::from_directory(&env::current_dir()?)?;
     if matches!(operation, Operation::Init) {
         let backend = match preferred {
@@ -87,7 +119,7 @@ fn dispatch(operation: Operation<'_>, preferred: Option<Backend>) -> io::Result<
     let selection_line = selection.describe(manifest.as_deref());
     match operation {
         Operation::Init => unreachable!("init handled before backend detection"),
-        Operation::Enter(command) => backend.enter(&project, command),
+        Operation::Enter(command) => backend.enter(&project, command, allow_post_install),
         Operation::Status => {
             println!("{}", backend.status(project.name())?);
             println!("{selection_line}");
@@ -98,6 +130,7 @@ fn dispatch(operation: Operation<'_>, preferred: Option<Backend>) -> io::Result<
         Operation::Rebuild { dry_run } => backend.rebuild(
             &project,
             dry_run,
+            allow_post_install,
             dry_run.then_some(selection_line.as_str()),
         ),
         Operation::Preflight(devices) => {
@@ -119,7 +152,7 @@ fn dispatch(operation: Operation<'_>, preferred: Option<Backend>) -> io::Result<
         }
         Operation::Rollback(key) => snapshots::rollback(backend, &project, key),
 
-        Operation::Code(editor) => vscode::open(backend, &project, editor),
+        Operation::Code(editor) => vscode::open(backend, &project, editor, allow_post_install),
     }
 }
 

@@ -78,6 +78,8 @@ volume=$work:$work
 unshare_process=true
 additional_flags=--label=io.devdistrobox.integration=$name
 EOF
+# The selection line now includes the manifest created above.
+status=$("$binary" status)
 
 container_id() {
     "$engine" container inspect --format '{{.Id}}' "$name"
@@ -157,11 +159,20 @@ if "$binary" snapshot rm "$key" > output 2> diagnostics; then fail 'snapshot in 
 "$binary" snapshot rm "$key"
 [[ -z $("$binary" snapshot list) ]] || fail 'snapshot removal did not take effect'
 
-"$binary" rebuild
+post_install_marker="/var/tmp/$name-post-install"
+cat > box_post_install.sh <<EOF
+#!/bin/sh
+set -eu
+printf '%s\\n' "\$PWD" >> "$post_install_marker"
+EOF
+"$binary" rebuild --allow-post-install
+[[ $("$binary" -- cat "$post_install_marker") == "$work" ]] || fail 'rebuild did not run the post-install script in the project directory'
 replacement=$(container_id)
 "$binary" rebuild --dry-run > plan
 [[ $(container_id) == "$replacement" ]] || fail 'preview replaced an existing container'
+[[ $("$binary" -- sh -c 'wc -l < "$1"' _ "$post_install_marker") == 1 ]] || fail 'preview executed the post-install script'
+rm box_post_install.sh
 "$binary" rebuild
 [[ $(container_id) != "$replacement" ]] || fail 'rebuild did not replace an existing container'
-[[ $("$engine" container inspect --format '{{.State.Running}}' "$name") == false ]] || fail 'rebuild started the container'
+[[ $("$engine" container inspect --format '{{.State.Running}}' "$name") == false ]] || fail 'rebuild without a post-install script started the container'
 printf 'Real project container checks passed on %s.\n' "$engine"
