@@ -197,9 +197,9 @@ the `image` setting in `[general]`. Toolbx creation accepts the legacy INI when
 ## Post-install script
 
 When the project root contains a regular file named `box_post_install.sh`, both
-backends run it with `sh` inside the container after a successful creation only
-when you explicitly pass `--allow-post-install` for that invocation. Review the
-script before allowing it; it is code from the project checkout.
+backends run it with `sh` inside the container after a successful creation or
+rebuild. Review the script and pass `--allow-post-install` each time you create
+or rebuild a container for that project. Approval lasts only for that command.
 It runs from the project directory as the container user and does not need the
 executable permission bit. Use `sudo` for system package installation, for
 example:
@@ -211,18 +211,19 @@ sudo apt-get update
 sudo apt-get install --yes cargo
 ```
 
-For a first creation, review the script and choose one of:
+To create a container, use one of these commands:
 
 ```sh
 box --allow-post-install
 box --allow-post-install -- cargo test
 box code --allow-post-install
-box rebuild --allow-post-install
 ```
 
+To rebuild a container, use `box rebuild --allow-post-install`.
+
 Without this option, creation or rebuild with a script fails before changing the
-container. The option applies only to that invocation. Entering or running a
-command in an existing container does not rerun the script or require approval.
+container. Entering or running a command in an existing container does not
+rerun the script or require approval.
 A dry run never executes it. Snapshot rollback skips it because the snapshot
 already contains the configured filesystem.
 
@@ -516,26 +517,30 @@ flowchart TD
 
 ## Develop
 
-Use a Linux x86-64 or ARM64 host with rootless Podman and Toolbx.
-The development image includes VS Code, Distrobox, Podman, the pinned Rust
-toolchain and the release cross-compilers. Build it from the checkout using the
-local image name in [toolbox.conf](toolbox.conf).
+Use a Linux x86-64 or ARM64 host with rootless Podman, Toolbx and Dev Distrobox
+v1.4.0 or newer. From a checkout named `dev-distrobox`, review
+[`box_post_install.sh`](box_post_install.sh), then run:
 
 ```bash
-timeout 600 podman build --tag localhost/dev-distrobox-toolbx:local . </dev/null
+box --allow-post-install
 ```
 
-Run `box` from a checkout named `dev-distrobox` to create or enter the
-development container. To use Toolbx directly, create it once and enter it from
-the checkout.
+Toolbx uses the Ubuntu image in [toolbox.conf](toolbox.conf). The script needs
+network access to install VS Code, Distrobox, nested Podman, the pinned Rust
+toolchain and the release cross-compilers, and to fetch the locked Cargo
+dependencies. Use `box` to enter the container on later visits.
+
+To set up the same environment directly with Toolbx, run these commands from
+the checkout:
 
 ```bash
-toolbox create --image localhost/dev-distrobox-toolbx:local dev-distrobox
+toolbox create --image quay.io/toolbx/ubuntu-toolbox:26.04 dev-distrobox
+toolbox run --container dev-distrobox sh ./box_post_install.sh
 toolbox enter dev-distrobox
 ```
 
 Toolbx shares your host home and opens in the current directory. The development
-image keeps nested Podman storage under
+setup keeps nested Podman storage under
 `~/.local/share/devdistrobox/development-home/.local/share/toolbx-containers`.
 Use the development VS Code profile from the checkout in a graphical session.
 
@@ -545,38 +550,29 @@ box -- env -u VSCODE_IPC_HOOK_CLI code --user-data-dir "$profile/.config/Code" -
 ```
 
 Install Rust Analyzer in that profile with the following command.
-The development image provides the pinned Cargo and rustc on the default
-`PATH` and includes `rust-src` for standard library navigation.
+The setup puts the pinned Cargo and rustc on `PATH` and installs `rust-src`
+for standard library navigation.
 
 ```bash
 profile="$HOME/.local/share/devdistrobox/development-home"
 box -- env -u VSCODE_IPC_HOOK_CLI code --user-data-dir "$profile/.config/Code" --extensions-dir "$profile/.vscode/extensions" --install-extension rust-lang.rust-analyzer
 ```
 
-After changing the `Containerfile` or a file it copies, build the image again
-and run `box rebuild` to recreate the development container. The checkout,
-editor profile and nested Podman storage live in directories shared with the
-host.
+Run `box rebuild --allow-post-install` to switch an existing development
+container to the base image or to recreate it with the current setup. The
+checkout, editor profile and nested Podman storage live in directories shared
+with the host.
 
 From the development container, use its nested Podman and Distrobox to test the
 CLI against a second project's manifest.
 
 ### Run checks
 
-Use the development container's pinned Rust toolchain. If Cargo is absent from
-`PATH`, add the toolchain installed under `/opt/rustup` by the development image.
+Use the development container's pinned Rust toolchain. If `Cargo.lock` changes,
+run `timeout 600 cargo fetch --locked </dev/null` inside the container.
+Then run the checks twice.
 
 ```bash
-rust_version=$(sed -n 's/^channel = "\([^"]*\)"$/\1/p' rust-toolchain.toml)
-export PATH="/opt/rustup/toolchains/${rust_version}-$(uname -m)-unknown-linux-gnu/bin:$PATH"
-cargo --version
-```
-
-Fetch locked dependencies on a fresh checkout or when `Cargo.lock` changes,
-then run the checks twice.
-
-```bash
-timeout 600 cargo fetch --locked </dev/null
 timeout 600 ./scripts/check.sh </dev/null
 timeout 600 ./scripts/check.sh </dev/null
 cargo run --locked --offline -- --version
