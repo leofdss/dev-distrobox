@@ -6,9 +6,10 @@ pub fn open(
     backend: Backend,
     project: &Project,
     preferred: Option<Editor>,
+    allow_post_install: bool,
 ) -> io::Result<ExitCode> {
     let editor = Editor::find(preferred)?;
-    let status = backend.prepare(project)?;
+    let status = backend.prepare(project, allow_post_install)?;
     if status != ExitCode::SUCCESS {
         return Ok(status);
     }

@@ -82,5 +82,5 @@ pub(super) fn install(
         OsString::from(if wait { SERVER_WAIT_SECONDS } else { "0" }),
     ];
     command.extend(extensions.iter().cloned().map(OsString::from));
-    backend.enter(project, Some(&command))
+    backend.enter(project, Some(&command), false)
 }
