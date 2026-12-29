@@ -259,7 +259,8 @@ printf 'post-install stderr\n' >&2
 SCRIPT
 "$binary" rebuild --dry-run > "$work/out"
 [[ ! -e "$FAKE_STATE/post-install-runs" ]] || fail 'dry run executed the post-install script'
-if "$binary" -- printf 'command stdout\n' > "$work/out" 2> "$work/err"; then fail 'unapproved post-install created a container'; fi
+if printf 'yes\n' | "$binary" -- cat > "$work/out" 2> "$work/err"; then fail 'piped input approved post-install'; fi
+[[ ! -s "$work/out" ]] || fail 'post-install sent output to stdout without approval'
 [[ ! -e "$FAKE_STATE/post-install.container" ]] || fail 'unapproved post-install mutated state'
 grep -Fq -- '--allow-post-install' "$work/err" || fail 'missing post-install approval diagnostic'
 if "$binary" -- printf '%s' --allow-post-install > "$work/out" 2> "$work/err"; then fail 'forwarded option granted approval'; fi
