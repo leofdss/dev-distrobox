@@ -222,11 +222,14 @@ the `image` setting in `[general]`. Toolbx creation accepts the legacy INI when
 
 When the project root contains a regular file named `box_post_install.sh`, both
 backends run it with `sh` inside the container after a successful creation or
-rebuild. Review the script and pass `--allow-post-install` each time you create
-or rebuild a container for that project. Approval lasts only for that command.
-It runs from the project directory as the container user and does not need the
-executable permission bit. Use `sudo` for system package installation, for
-example:
+rebuild. Review the script before approving it. From an interactive terminal,
+`box` shows the path and asks whether you trust the script and want to run it.
+Answer `y` or `yes` to continue. Pressing Enter or declining cancels the
+operation before the container changes. Each creation or rebuild needs its own
+approval.
+
+The script runs from the project directory as the container user and does not
+need the executable permission bit. Use `sudo` for system package installation.
 
 ```sh
 #!/bin/sh
@@ -235,21 +238,19 @@ sudo apt-get update
 sudo apt-get install --yes cargo
 ```
 
-To create a container, use one of these commands:
+Pass `--allow-post-install` to approve the script without a prompt. This option
+is required if standard input or standard error is redirected, including when
+you pipe input to a command inside the container.
 
 ```sh
 box --allow-post-install
 box --allow-post-install -- cargo test
 box code --allow-post-install
+box rebuild --allow-post-install
 ```
 
-To rebuild a container, use `box rebuild --allow-post-install`.
-
-Without this option, creation or rebuild with a script fails before changing the
-container. Entering or running a command in an existing container does not
-rerun the script or require approval.
-A dry run never executes it. Snapshot rollback skips it because the snapshot
-already contains the configured filesystem.
+Entering or running a command in an existing container reuses it as it is.
+Dry runs and snapshot rollbacks also skip the script and the prompt.
 
 If the script fails, its exit status is returned and the pending shell, command
 or VS Code launch does not start. The container is kept. Fix the script, then
@@ -282,11 +283,11 @@ Run `box stop` to stop the project container and `box` to enter it again.
 the project container and succeeds if it is already missing. Older project
 records under `~/.config/devdistrobox/projects` can be left in place.
 
-Run `box rebuild` after changing the selected manifest. Add
-`--allow-post-install` if the project has a reviewed post-install script.
-Rebuild validates the configuration before removal and recreates the container
-without opening an interactive shell. When a post-install script is present, the backend starts the
-container to run that script. Rebuild can also create a missing container.
+Run `box rebuild` after changing the selected manifest. Rebuild validates the
+configuration before removal and recreates the container without opening an
+interactive shell. If the project has a post-install script, approve it at the
+prompt or pass `--allow-post-install` after reviewing it. Rebuild can also
+create a missing container.
 Removal and rebuild delete the container's writable layer and preserve mounted
 directories.
 

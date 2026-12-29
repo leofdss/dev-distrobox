@@ -2,7 +2,7 @@ use super::{Backend, distrobox, distrobox_manifest, toolbx, toolbx_manifest};
 use crate::{process::exit_code, project::Project};
 use std::{
     ffi::OsString,
-    io,
+    io::{self, BufRead, IsTerminal, Write},
     os::fd::AsFd,
     path::Path,
     process::{ExitCode, Stdio},
@@ -151,13 +151,42 @@ impl Backend {
 }
 
 fn approved_script(project: &Project, allowed: bool) -> io::Result<Option<std::path::PathBuf>> {
-    let script = project.post_install_script()?;
-    if script.is_some() && !allowed {
+    let Some(script) = project.post_install_script()? else {
+        return Ok(None);
+    };
+    if allowed {
+        return Ok(Some(script));
+    }
+
+    let input = io::stdin();
+    let output = io::stderr();
+    if !input.is_terminal() || !output.is_terminal() {
         return Err(io::Error::other(
-            "box_post_install.sh requires explicit approval: review it and pass --allow-post-install",
+            "box_post_install.sh requires explicit approval: use an interactive terminal or review it and pass --allow-post-install",
         ));
     }
-    Ok(script)
+    if !confirm_post_install(&script, input.lock(), output.lock())? {
+        return Err(io::Error::other(
+            "post-install script was not approved; cancelled before changing the container",
+        ));
+    }
+    Ok(Some(script))
+}
+
+fn confirm_post_install(
+    script: &Path,
+    mut input: impl BufRead,
+    mut output: impl Write,
+) -> io::Result<bool> {
+    write!(
+        output,
+        "Do you trust {script:?} and want to run it inside the container? [y/N] "
+    )?;
+    output.flush()?;
+    let mut answer = String::new();
+    input.read_line(&mut answer)?;
+    let answer = answer.trim();
+    Ok(answer.eq_ignore_ascii_case("y") || answer.eq_ignore_ascii_case("yes"))
 }
 
 fn post_install_command(directory: &Path, script: &Path) -> [OsString; 6] {
@@ -173,8 +202,31 @@ fn post_install_command(directory: &Path, script: &Path) -> [OsString; 6] {
 
 #[cfg(test)]
 mod tests {
-    use super::post_install_command;
+    use super::{confirm_post_install, post_install_command};
     use std::{ffi::OsString, path::Path};
+
+    #[test]
+    fn accepts_explicit_post_install_approval() {
+        let script = Path::new("/work/project/box_post_install.sh");
+        let mut prompt = Vec::new();
+        assert!(confirm_post_install(script, &b" YES \n"[..], &mut prompt).unwrap());
+        assert_eq!(
+            String::from_utf8(prompt).unwrap(),
+            "Do you trust \"/work/project/box_post_install.sh\" and want to run it inside the container? [y/N] "
+        );
+    }
+
+    #[test]
+    fn refuses_post_install_when_enter_accepts_the_default() {
+        let script = Path::new("/work/project/box_post_install.sh");
+        assert!(!confirm_post_install(script, &b"\n"[..], Vec::new()).unwrap());
+    }
+
+    #[test]
+    fn refuses_post_install_when_input_is_closed() {
+        let script = Path::new("/work/project/box_post_install.sh");
+        assert!(!confirm_post_install(script, &b""[..], Vec::new()).unwrap());
+    }
 
     #[test]
     fn preserves_post_install_paths_as_shell_arguments() {

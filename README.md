@@ -51,9 +51,11 @@ connected, check the remote indicator in VS Code. The integrated terminal
 should open in the project directory inside the container. Run `box code`
 again whenever you want to reopen the project.
 
-If the project has a `box_post_install.sh`, review it and use
-`box code --allow-post-install` when creating the container. Approval applies
-to that invocation. [Post-install setup](docs/usage.md#post-install-script).
+If the project has a `box_post_install.sh`, review it before the first launch.
+`box code` asks whether you trust the script and want to run it. Use
+`box code --allow-post-install` to approve it in advance, including in
+automation. Approval lasts for that command.
+[Post-install setup](docs/usage.md#post-install-script).
 
 ## VS Code
 

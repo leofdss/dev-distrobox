@@ -30,7 +30,7 @@ Commands:
                              Open the project in VS Code using the project container.
 
 Options:
-  --allow-post-install       Allow the project post-install script on creation or rebuild.
+  --allow-post-install       Run the project post-install script on creation or rebuild without prompting.
   --backend distrobox|toolbx  Override the project backend. Defaults to Distrobox, then Toolbx.
   -h, --help                 Show this help.
   -V, --version              Show the version.";
